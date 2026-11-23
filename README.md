@@ -86,13 +86,18 @@ e:\system programming project\
 
 ## 5. Build Instructions
 
-### Quick Build (Command Prompt or PowerShell)
+### Method A: One-Click inside VS Code (Recommended)
+1. Open this folder in VS Code (`code .`).
+2. Press `Ctrl + Shift + B` (or menu: **Terminal -> Run Build Task...**).
+3. The integrated terminal builds all executables with zero warnings.
+
+### Method B: Quick Build via Command Prompt / PowerShell
 Simply run the included batch script:
 ```cmd
 build.bat
 ```
 
-### Alternative Build (GNU Make)
+### Method C: Alternative Build (GNU Make)
 If MSYS2 / MinGW Make is on your path:
 ```bash
 make all
@@ -108,7 +113,22 @@ The build compiles all binaries into the project directory:
 
 ## 6. How to Run & Usage Guide
 
-### Mode A: CLI Supervision using Configuration File
+### Mode A: Run Everything from VS Code (One-Click)
+All workflows are pre-configured in `.vscode/tasks.json` and `.vscode/launch.json`:
+- **Build All:** Press `Ctrl + Shift + B`
+- **Run Tasks:** Go to **Terminal -> Run Task...** and choose:
+  - `Build All (build.bat)`
+  - `Run Watchdog CLI (Crash Demo)`
+  - `Run Watchdog GUI`
+  - `Run Automated Tests (63 Tests)`
+  - `Run Interactive Demo Menu`
+  - `Clean Build Artifacts`
+- **Run & Debug:** Press `F5` or open the **Run & Debug** panel (`Ctrl + Shift + D`):
+  - `Debug Watchdog CLI` (with GDB debugger)
+  - `Run Watchdog GUI`
+  - `Debug Test Suite`
+
+### Mode B: CLI Supervision using Configuration File
 ```cmd
 watchdog.exe config\watchdog.ini
 ```
