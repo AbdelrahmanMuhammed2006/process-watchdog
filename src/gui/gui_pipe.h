@@ -1,0 +1,14 @@
+#ifndef GUI_PIPE_H
+#define GUI_PIPE_H
+
+#define _CRT_SECURE_NO_WARNINGS
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include "../pipe_server.h"
+
+HANDLE gui_pipe_connect(void);
+int gui_pipe_request_status(HANDLE hPipe, WatchdogStatus *status);
+int gui_pipe_send_command(HANDLE hPipe, const char *command);
+void gui_pipe_disconnect(HANDLE hPipe);
+
+#endif
