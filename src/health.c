@@ -6,8 +6,6 @@
 #include <stdio.h>
 #include "health.h"
 
-#pragma comment(lib, "ws2_32.lib")
-
 int health_check_tcp(const char *host, int port, int timeout_ms) {
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {

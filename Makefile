@@ -1,5 +1,5 @@
 CC = C:/msys64/mingw64/bin/gcc.exe
-CFLAGS = -Wall -Wextra -O2 -D_CRT_SECURE_NO_WARNINGS -DWIN32_LEAN_AND_MEAN
+CFLAGS = -Wall -Wextra -O2
 LDFLAGS = -lws2_32 -lpsapi
 
 SRC_DIR = src

@@ -3,7 +3,7 @@ setlocal enabledelayedexpansion
 
 set PATH=C:\msys64\mingw64\bin;%PATH%
 set CC=gcc.exe
-set CFLAGS=-Wall -Wextra -O2 -D_CRT_SECURE_NO_WARNINGS -DWIN32_LEAN_AND_MEAN
+set CFLAGS=-Wall -Wextra -O2
 set LDFLAGS=-lws2_32 -lpsapi
 
 echo ========================================================

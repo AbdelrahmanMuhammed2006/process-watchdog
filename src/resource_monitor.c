@@ -5,8 +5,6 @@
 #include <stdio.h>
 #include "resource_monitor.h"
 
-#pragma comment(lib, "psapi.lib")
-
 static ULONGLONG filetime_to_ull(FILETIME ft) {
     ULARGE_INTEGER ul;
     ul.LowPart = ft.dwLowDateTime;

@@ -11,6 +11,7 @@
 static Watchdog *g_watchdog_instance = NULL;
 
 static BOOL WINAPI console_ctrl_handler(DWORD ctrl_type) {
+    (void)ctrl_type;
     if (g_watchdog_instance) {
         g_watchdog_instance->running = 0;
     }

@@ -3,8 +3,6 @@
 #include <windows.h>
 #include "gui_window.h"
 
-#pragma comment(linker, "/SUBSYSTEM:WINDOWS")
-
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
     (void)hPrevInstance;
     (void)lpCmdLine;
