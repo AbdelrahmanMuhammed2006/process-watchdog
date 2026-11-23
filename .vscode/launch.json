@@ -1,0 +1,61 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Debug Watchdog CLI",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/watchdog.exe",
+            "args": [
+                "--command",
+                "crash_program.exe",
+                "--max-restarts",
+                "3",
+                "--delay",
+                "500"
+            ],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}",
+            "environment": [],
+            "externalConsole": true,
+            "MIMode": "gdb",
+            "miDebuggerPath": "C:/msys64/mingw64/bin/gdb.exe",
+            "preLaunchTask": "Build All (build.bat)",
+            "setupCommands": [
+                {
+                    "description": "Enable pretty-printing for gdb",
+                    "text": "-enable-pretty-printing",
+                    "ignoreFailures": true
+                }
+            ]
+        },
+        {
+            "name": "Run Watchdog GUI",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/watchdog_gui.exe",
+            "args": [],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}",
+            "environment": [],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "miDebuggerPath": "C:/msys64/mingw64/bin/gdb.exe",
+            "preLaunchTask": "Build All (build.bat)"
+        },
+        {
+            "name": "Debug Test Suite",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/test_runner.exe",
+            "args": [],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}",
+            "environment": [],
+            "externalConsole": true,
+            "MIMode": "gdb",
+            "miDebuggerPath": "C:/msys64/mingw64/bin/gdb.exe",
+            "preLaunchTask": "Build All (build.bat)"
+        }
+    ]
+}
