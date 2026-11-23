@@ -20,7 +20,7 @@
             "externalConsole": true,
             "MIMode": "gdb",
             "miDebuggerPath": "C:/msys64/mingw64/bin/gdb.exe",
-            "preLaunchTask": "Build All (build.bat)",
+            "preLaunchTask": "Build Watchdog (gcc)",
             "setupCommands": [
                 {
                     "description": "Enable pretty-printing for gdb",
@@ -41,7 +41,7 @@
             "externalConsole": false,
             "MIMode": "gdb",
             "miDebuggerPath": "C:/msys64/mingw64/bin/gdb.exe",
-            "preLaunchTask": "Build All (build.bat)"
+            "preLaunchTask": "Build GUI (gcc)"
         },
         {
             "name": "Debug Test Suite",
@@ -55,7 +55,7 @@
             "externalConsole": true,
             "MIMode": "gdb",
             "miDebuggerPath": "C:/msys64/mingw64/bin/gdb.exe",
-            "preLaunchTask": "Build All (build.bat)"
+            "preLaunchTask": "Build Tests (gcc)"
         }
     ]
 }
