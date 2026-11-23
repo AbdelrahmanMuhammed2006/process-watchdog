@@ -1,7 +1,0 @@
-*.exe
-*.o
-*.obj
-build/
-*.log
-*.pdb
-*.ini.bak
