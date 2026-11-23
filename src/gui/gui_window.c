@@ -8,70 +8,165 @@
 
 static HWND g_hMainWnd = NULL;
 static HINSTANCE g_hInstance = NULL;
-static HFONT g_hFont = NULL;
-static HBRUSH g_hBgBrush = NULL;
+
+static HFONT g_hFontTitle = NULL;
+static HFONT g_hFontBold = NULL;
+static HFONT g_hFontNormal = NULL;
+static HFONT g_hFontCode = NULL;
+static HFONT g_hFontStatus = NULL;
+
+static HBRUSH g_hBrushBg = NULL;
+static HBRUSH g_hBrushCard = NULL;
+static HBRUSH g_hBrushInput = NULL;
+static HBRUSH g_hBrushTerm = NULL;
+static HBRUSH g_hBrushBorder = NULL;
 
 static HWND g_hEditCmd = NULL;
-static HWND g_hEditConfig = NULL;
+static HWND g_hEditArgs = NULL;
+static HWND g_hEditRestarts = NULL;
+static HWND g_hEditDelay = NULL;
+
 static HWND g_hBtnStart = NULL;
 static HWND g_hBtnStop = NULL;
 static HWND g_hBtnRestart = NULL;
-static HWND g_hStaticStatus = NULL;
-static HWND g_hStaticPid = NULL;
-static HWND g_hStaticRestarts = NULL;
-static HWND g_hStaticExitCode = NULL;
-static HWND g_hStaticCpu = NULL;
-static HWND g_hStaticMem = NULL;
+
+static HWND g_hBtnDemoCrash = NULL;
+static HWND g_hBtnDemoNormal = NULL;
+static HWND g_hBtnDemoCircuit = NULL;
+
 static HWND g_hListLog = NULL;
 
-static void update_status_display(void) {
-    HANDLE hPipe;
-    WatchdogStatus status;
-    char buf[256];
+static WatchdogStatus g_latest_status;
+static int g_status_connected = 0;
+static double g_live_cpu = 0.0;
+static double g_live_mem = 0.0;
+static int g_live_restarts = 0;
+static DWORD g_live_pid = 0;
+static DWORD g_live_exit_code = 0;
+static int g_live_running = 0;
 
-    hPipe = gui_pipe_connect();
-    if (hPipe == INVALID_HANDLE_VALUE) {
-        SetWindowTextA(g_hStaticStatus, "Watchdog not running");
-        SetWindowTextA(g_hStaticPid, "N/A");
-        SetWindowTextA(g_hStaticRestarts, "N/A");
-        SetWindowTextA(g_hStaticExitCode, "N/A");
-        SetWindowTextA(g_hStaticCpu, "N/A");
-        SetWindowTextA(g_hStaticMem, "N/A");
+static void start_watchdog_process(const char *cmd, const char *args, int max_restarts, int delay_ms) {
+    char exe_dir[MAX_PATH];
+    GetModuleFileNameA(NULL, exe_dir, sizeof(exe_dir));
+    char *last_slash = strrchr(exe_dir, '\\');
+    if (last_slash) {
+        *last_slash = '\0';
+    }
+
+    char cmdline[2048];
+    _snprintf(cmdline, sizeof(cmdline),
+              "\"%s\\watchdog.exe\" --command \"%s\" --args \"%s\" --max-restarts %d --delay %d",
+              exe_dir, cmd, args, max_restarts, delay_ms);
+
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    memset(&pi, 0, sizeof(pi));
+
+    if (CreateProcessA(NULL, cmdline, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, exe_dir, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    } else {
+        MessageBoxA(g_hMainWnd,
+                    "Failed to launch watchdog.exe. Ensure watchdog.exe is compiled in the same folder.",
+                    "Process Error", MB_OK | MB_ICONERROR);
+    }
+}
+
+static void trigger_start(void) {
+    char cmd[256];
+    char args[512];
+    char restarts_str[32];
+    char delay_str[32];
+
+    GetWindowTextA(g_hEditCmd, cmd, sizeof(cmd));
+    GetWindowTextA(g_hEditArgs, args, sizeof(args));
+    GetWindowTextA(g_hEditRestarts, restarts_str, sizeof(restarts_str));
+    GetWindowTextA(g_hEditDelay, delay_str, sizeof(delay_str));
+
+    if (strlen(cmd) == 0) {
+        MessageBoxA(g_hMainWnd, "Please enter a target command.", "Input Warning", MB_OK | MB_ICONWARNING);
         return;
     }
 
-    if (gui_pipe_request_status(hPipe, &status)) {
-        if (status.child_running) {
-            SetWindowTextA(g_hStaticStatus, "Running");
-        } else if (status.last_exit_code != 0) {
-            SetWindowTextA(g_hStaticStatus, "Crashed");
-        } else {
-            SetWindowTextA(g_hStaticStatus, "Stopped");
-        }
+    int restarts = atoi(restarts_str);
+    if (restarts <= 0) {
+        restarts = 5;
+    }
 
-        sprintf(buf, "%lu", status.child_pid);
-        SetWindowTextA(g_hStaticPid, buf);
+    int delay = atoi(delay_str);
+    if (delay <= 0) {
+        delay = 1000;
+    }
 
-        sprintf(buf, "%d", status.restart_count);
-        SetWindowTextA(g_hStaticRestarts, buf);
+    start_watchdog_process(cmd, args, restarts, delay);
+}
 
-        sprintf(buf, "%lu", status.last_exit_code);
-        SetWindowTextA(g_hStaticExitCode, buf);
+static void trigger_demo_crash(void) {
+    SetWindowTextA(g_hEditCmd, "cmd.exe");
+    SetWindowTextA(g_hEditArgs, "/c exit 1");
+    SetWindowTextA(g_hEditRestarts, "3");
+    SetWindowTextA(g_hEditDelay, "500");
+    start_watchdog_process("cmd.exe", "/c exit 1", 3, 500);
+}
 
-        sprintf(buf, "%.1f%%", status.cpu_percent);
-        SetWindowTextA(g_hStaticCpu, buf);
+static void trigger_demo_normal(void) {
+    SetWindowTextA(g_hEditCmd, "cmd.exe");
+    SetWindowTextA(g_hEditArgs, "/c exit 0");
+    SetWindowTextA(g_hEditRestarts, "1");
+    SetWindowTextA(g_hEditDelay, "1000");
+    start_watchdog_process("cmd.exe", "/c exit 0", 1, 1000);
+}
 
-        sprintf(buf, "%.2f MB", status.memory_mb);
-        SetWindowTextA(g_hStaticMem, buf);
+static void trigger_demo_circuit(void) {
+    SetWindowTextA(g_hEditCmd, "cmd.exe");
+    SetWindowTextA(g_hEditArgs, "/c ping 127.0.0.1 -n 2 >nul && exit 42");
+    SetWindowTextA(g_hEditRestarts, "5");
+    SetWindowTextA(g_hEditDelay, "200");
+    start_watchdog_process("cmd.exe", "/c ping 127.0.0.1 -n 2 >nul && exit 42", 5, 200);
+}
+
+static void trigger_stop(void) {
+    HANDLE hPipe = gui_pipe_connect();
+    if (hPipe != INVALID_HANDLE_VALUE) {
+        gui_pipe_send_command(hPipe, "STOP");
+        gui_pipe_disconnect(hPipe);
+    }
+}
+
+static void trigger_restart(void) {
+    HANDLE hPipe = gui_pipe_connect();
+    if (hPipe != INVALID_HANDLE_VALUE) {
+        gui_pipe_send_command(hPipe, "RESTART");
+        gui_pipe_disconnect(hPipe);
+    }
+}
+
+static void update_telemetry(void) {
+    HANDLE hPipe = gui_pipe_connect();
+    if (hPipe == INVALID_HANDLE_VALUE) {
+        g_status_connected = 0;
+        InvalidateRect(g_hMainWnd, NULL, FALSE);
+        return;
+    }
+
+    if (gui_pipe_request_status(hPipe, &g_latest_status)) {
+        g_status_connected = 1;
+        g_live_running = g_latest_status.child_running;
+        g_live_pid = g_latest_status.child_pid;
+        g_live_restarts = g_latest_status.restart_count;
+        g_live_exit_code = g_latest_status.last_exit_code;
+        g_live_cpu = g_latest_status.cpu_percent;
+        g_live_mem = g_latest_status.memory_mb;
 
         SendMessageA(g_hListLog, LB_RESETCONTENT, 0, 0);
-        if (strlen(status.log_tail) > 0) {
+        if (strlen(g_latest_status.log_tail) > 0) {
             char log_copy[2048];
             char *line;
             char *ctx;
-            int count;
 
-            strncpy(log_copy, status.log_tail, sizeof(log_copy) - 1);
+            strncpy(log_copy, g_latest_status.log_tail, sizeof(log_copy) - 1);
             log_copy[sizeof(log_copy) - 1] = '\0';
 
             line = strtok_s(log_copy, "\n", &ctx);
@@ -82,219 +177,332 @@ static void update_status_display(void) {
                 line = strtok_s(NULL, "\n", &ctx);
             }
 
-            count = (int)SendMessageA(g_hListLog, LB_GETCOUNT, 0, 0);
+            int count = (int)SendMessageA(g_hListLog, LB_GETCOUNT, 0, 0);
             if (count > 0) {
                 SendMessageA(g_hListLog, LB_SETTOPINDEX, count - 1, 0);
             }
         }
     } else {
-        SetWindowTextA(g_hStaticStatus, "Communication error");
+        g_status_connected = 0;
     }
 
     gui_pipe_disconnect(hPipe);
+    InvalidateRect(g_hMainWnd, NULL, FALSE);
 }
 
-static void handle_start_watchdog(HWND hwnd) {
-    char command[512];
-    char config[256];
-    char cmdline[1024];
-    STARTUPINFOA si;
-    PROCESS_INFORMATION pi;
+static void paint_custom_ui(HWND hwnd, HDC hdc) {
+    RECT rcClient;
+    GetClientRect(hwnd, &rcClient);
 
-    GetWindowTextA(g_hEditCmd, command, sizeof(command));
-    GetWindowTextA(g_hEditConfig, config, sizeof(config));
+    FillRect(hdc, &rcClient, g_hBrushBg);
 
-    if (strlen(command) == 0) {
-        MessageBoxA(hwnd, "Please enter a command to watch.", "Error", MB_OK | MB_ICONERROR);
-        return;
+    SetBkMode(hdc, TRANSPARENT);
+
+    SelectObject(hdc, g_hFontTitle);
+    SetTextColor(hdc, RGB(248, 250, 252));
+    TextOutA(hdc, 24, 18, "Process Restart Watchdog", 24);
+
+    SelectObject(hdc, g_hFontNormal);
+    SetTextColor(hdc, RGB(148, 163, 184));
+    TextOutA(hdc, 24, 46, "Win32 Systems Programming Project 74 • Real-Time Resilience Dashboard", 71);
+
+    HPEN hPenBorder = CreatePen(PS_SOLID, 1, RGB(51, 65, 85));
+    SelectObject(hdc, hPenBorder);
+
+    RECT rcConfig = { 20, 76, 764, 190 };
+    SelectObject(hdc, g_hBrushCard);
+    RoundRect(hdc, rcConfig.left, rcConfig.top, rcConfig.right, rcConfig.bottom, 12, 12);
+
+    SelectObject(hdc, g_hFontBold);
+    SetTextColor(hdc, RGB(56, 189, 248));
+    TextOutA(hdc, 34, 88, "SUPERVISOR CONFIGURATION & QUICK PRESETS", 40);
+
+    SelectObject(hdc, g_hFontNormal);
+    SetTextColor(hdc, RGB(203, 213, 225));
+    TextOutA(hdc, 34, 122, "Command:", 8);
+    TextOutA(hdc, 220, 122, "Arguments:", 10);
+    TextOutA(hdc, 550, 122, "Max Retries:", 12);
+    TextOutA(hdc, 660, 122, "Delay (ms):", 11);
+
+    int card_y = 246;
+    int card_w = 174;
+    int card_h = 92;
+    int card_gap = 16;
+    int start_x = 20;
+
+    for (int i = 0; i < 4; i++) {
+        RECT rc = { start_x + i * (card_w + card_gap), card_y,
+                    start_x + i * (card_w + card_gap) + card_w, card_y + card_h };
+        SelectObject(hdc, g_hBrushCard);
+        RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, 10, 10);
     }
 
-    if (strlen(config) > 0) {
-        sprintf(cmdline, "watchdog.exe \"%s\"", config);
+    SelectObject(hdc, g_hFontBold);
+    SetTextColor(hdc, RGB(148, 163, 184));
+
+    TextOutA(hdc, start_x + 12, card_y + 10, "SUPERVISOR STATE", 16);
+    TextOutA(hdc, start_x + (card_w + card_gap) + 12, card_y + 10, "CHILD PROCESS", 13);
+    TextOutA(hdc, start_x + 2 * (card_w + card_gap) + 12, card_y + 10, "CPU UTILIZATION", 15);
+    TextOutA(hdc, start_x + 3 * (card_w + card_gap) + 12, card_y + 10, "WORKING SET RAM", 15);
+
+    SelectObject(hdc, g_hFontStatus);
+    if (!g_status_connected) {
+        SetTextColor(hdc, RGB(148, 163, 184));
+        TextOutA(hdc, start_x + 12, card_y + 36, "STANDBY", 7);
+    } else if (g_live_running) {
+        SetTextColor(hdc, RGB(34, 197, 94));
+        TextOutA(hdc, start_x + 12, card_y + 36, "RUNNING", 7);
+    } else if (g_live_exit_code != 0) {
+        SetTextColor(hdc, RGB(239, 68, 68));
+        TextOutA(hdc, start_x + 12, card_y + 36, "CRASHED", 7);
     } else {
-        sprintf(cmdline, "watchdog.exe --command \"%s\"", command);
+        SetTextColor(hdc, RGB(56, 189, 248));
+        TextOutA(hdc, start_x + 12, card_y + 36, "STOPPED", 7);
     }
 
-    memset(&si, 0, sizeof(si));
-    si.cb = sizeof(si);
-    memset(&pi, 0, sizeof(pi));
-
-    if (CreateProcessA(NULL, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
+    SelectObject(hdc, g_hFontNormal);
+    char buf[128];
+    if (g_status_connected && g_live_running) {
+        _snprintf(buf, sizeof(buf), "PID: %lu  | Exit: %lu", g_live_pid, g_live_exit_code);
     } else {
-        MessageBoxA(hwnd, "Failed to start watchdog process.", "Error", MB_OK | MB_ICONERROR);
+        _snprintf(buf, sizeof(buf), "Last Exit: %lu", g_live_exit_code);
     }
-}
+    SetTextColor(hdc, RGB(241, 245, 249));
+    TextOutA(hdc, start_x + (card_w + card_gap) + 12, card_y + 38, buf, (int)strlen(buf));
 
-static void handle_stop_watchdog(void) {
-    HANDLE hPipe = gui_pipe_connect();
-    if (hPipe == INVALID_HANDLE_VALUE) {
-        MessageBoxA(g_hMainWnd, "Cannot connect to watchdog.", "Error", MB_OK | MB_ICONERROR);
-        return;
-    }
-    gui_pipe_send_command(hPipe, "STOP");
-    gui_pipe_disconnect(hPipe);
-}
+    _snprintf(buf, sizeof(buf), "Restarts: %d attempts", g_live_restarts);
+    SetTextColor(hdc, RGB(148, 163, 184));
+    TextOutA(hdc, start_x + (card_w + card_gap) + 12, card_y + 60, buf, (int)strlen(buf));
 
-static void handle_restart_child(void) {
-    HANDLE hPipe = gui_pipe_connect();
-    if (hPipe == INVALID_HANDLE_VALUE) {
-        MessageBoxA(g_hMainWnd, "Cannot connect to watchdog.", "Error", MB_OK | MB_ICONERROR);
-        return;
+    _snprintf(buf, sizeof(buf), "%.1f %%", g_live_cpu);
+    SelectObject(hdc, g_hFontStatus);
+    SetTextColor(hdc, (g_live_cpu > 80.0) ? RGB(239, 68, 68) : RGB(56, 189, 248));
+    TextOutA(hdc, start_x + 2 * (card_w + card_gap) + 12, card_y + 36, buf, (int)strlen(buf));
+
+    int bar_x = start_x + 2 * (card_w + card_gap) + 12;
+    int bar_y = card_y + 68;
+    int bar_w = card_w - 24;
+    int bar_h = 10;
+    RECT rcBarBg = { bar_x, bar_y, bar_x + bar_w, bar_y + bar_h };
+    HBRUSH hBrBarBg = CreateSolidBrush(RGB(15, 23, 42));
+    FillRect(hdc, &rcBarBg, hBrBarBg);
+    DeleteObject(hBrBarBg);
+
+    int fill_w = (int)((g_live_cpu / 100.0) * bar_w);
+    if (fill_w > bar_w) fill_w = bar_w;
+    if (fill_w < 0) fill_w = 0;
+    if (fill_w > 0) {
+        RECT rcBarFill = { bar_x, bar_y, bar_x + fill_w, bar_y + bar_h };
+        HBRUSH hBrBarFill = CreateSolidBrush(RGB(56, 189, 248));
+        FillRect(hdc, &rcBarFill, hBrBarFill);
+        DeleteObject(hBrBarFill);
     }
-    gui_pipe_send_command(hPipe, "RESTART");
-    gui_pipe_disconnect(hPipe);
+
+    _snprintf(buf, sizeof(buf), "%.2f MB", g_live_mem);
+    SelectObject(hdc, g_hFontStatus);
+    SetTextColor(hdc, RGB(168, 85, 247));
+    TextOutA(hdc, start_x + 3 * (card_w + card_gap) + 12, card_y + 36, buf, (int)strlen(buf));
+
+    SelectObject(hdc, g_hFontNormal);
+    SetTextColor(hdc, RGB(148, 163, 184));
+    TextOutA(hdc, start_x + 3 * (card_w + card_gap) + 12, card_y + 64, "Physical Working Set", 20);
+
+    SelectObject(hdc, g_hFontBold);
+    SetTextColor(hdc, RGB(56, 189, 248));
+    TextOutA(hdc, 24, 350, "LIVE SUPERVISOR LOG STREAM (NAMED PIPE IPC)", 43);
+
+    DeleteObject(hPenBorder);
 }
 
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_CREATE: {
-            g_hFont = CreateFontA(
-                -14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI"
-            );
+            g_hFontTitle = CreateFontA(-20, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                                       DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                       CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
 
-            g_hBgBrush = CreateSolidBrush(RGB(240, 240, 240));
+            g_hFontBold = CreateFontA(-13, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                                      DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                      CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
 
-            CreateWindowA("STATIC", "Command:", WS_CHILD | WS_VISIBLE,
-                10, 13, 65, 20, hwnd, NULL, g_hInstance, NULL);
+            g_hFontNormal = CreateFontA(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                                        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
 
-            g_hEditCmd = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "",
-                WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
-                80, 10, 400, 24, hwnd, (HMENU)IDC_EDIT_CMD, g_hInstance, NULL);
+            g_hFontCode = CreateFontA(-12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                                      DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                      CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, "Consolas");
 
-            CreateWindowA("STATIC", "Config:", WS_CHILD | WS_VISIBLE,
-                490, 13, 50, 20, hwnd, NULL, g_hInstance, NULL);
+            g_hFontStatus = CreateFontA(-18, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                                        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
 
-            g_hEditConfig = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "",
-                WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
-                545, 10, 140, 24, hwnd, (HMENU)IDC_EDIT_CONFIG, g_hInstance, NULL);
+            g_hBrushBg = CreateSolidBrush(RGB(17, 24, 39));
+            g_hBrushCard = CreateSolidBrush(RGB(31, 41, 55));
+            g_hBrushInput = CreateSolidBrush(RGB(15, 23, 42));
+            g_hBrushTerm = CreateSolidBrush(RGB(10, 15, 29));
+            g_hBrushBorder = CreateSolidBrush(RGB(51, 65, 85));
 
-            g_hBtnStart = CreateWindowA("BUTTON", "Start Watchdog",
-                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                10, 45, 130, 30, hwnd, (HMENU)IDC_BTN_START, g_hInstance, NULL);
+            g_hEditCmd = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "cmd.exe",
+                                         WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                                         34, 142, 170, 26, hwnd, (HMENU)IDC_EDIT_CMD, g_hInstance, NULL);
 
-            g_hBtnStop = CreateWindowA("BUTTON", "Stop Watchdog",
-                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                150, 45, 130, 30, hwnd, (HMENU)IDC_BTN_STOP, g_hInstance, NULL);
+            g_hEditArgs = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "/c exit 1",
+                                          WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                                          220, 142, 315, 26, hwnd, (HMENU)IDC_EDIT_ARGS, g_hInstance, NULL);
+
+            g_hEditRestarts = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "3",
+                                              WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                                              550, 142, 95, 26, hwnd, (HMENU)IDC_EDIT_RESTARTS, g_hInstance, NULL);
+
+            g_hEditDelay = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "500",
+                                           WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                                           660, 142, 85, 26, hwnd, (HMENU)IDC_EDIT_DELAY, g_hInstance, NULL);
+
+            g_hBtnStart = CreateWindowA("BUTTON", "Start Supervisor",
+                                        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                        20, 198, 140, 34, hwnd, (HMENU)IDC_BTN_START, g_hInstance, NULL);
+
+            g_hBtnStop = CreateWindowA("BUTTON", "Stop Supervisor",
+                                       WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                       170, 198, 130, 34, hwnd, (HMENU)IDC_BTN_STOP, g_hInstance, NULL);
 
             g_hBtnRestart = CreateWindowA("BUTTON", "Restart Child",
-                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                290, 45, 130, 30, hwnd, (HMENU)IDC_BTN_RESTART, g_hInstance, NULL);
+                                          WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                          310, 198, 120, 34, hwnd, (HMENU)IDC_BTN_RESTART, g_hInstance, NULL);
 
-            CreateWindowA("BUTTON", "Process Status",
-                WS_CHILD | WS_VISIBLE | BS_GROUPBOX,
-                10, 85, 670, 145, hwnd, NULL, g_hInstance, NULL);
+            g_hBtnDemoCrash = CreateWindowA("BUTTON", "⚡ Crash Demo",
+                                            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                            440, 198, 105, 34, hwnd, (HMENU)IDC_BTN_DEMO_CRASH, g_hInstance, NULL);
 
-            CreateWindowA("STATIC", "Status:", WS_CHILD | WS_VISIBLE,
-                25, 108, 55, 20, hwnd, NULL, g_hInstance, NULL);
-            g_hStaticStatus = CreateWindowA("STATIC", "Unknown",
-                WS_CHILD | WS_VISIBLE | SS_LEFT,
-                85, 108, 200, 20, hwnd, (HMENU)IDC_STATIC_STATUS, g_hInstance, NULL);
+            g_hBtnDemoNormal = CreateWindowA("BUTTON", "✅ Clean Exit",
+                                             WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                             555, 198, 100, 34, hwnd, (HMENU)IDC_BTN_DEMO_NORMAL, g_hInstance, NULL);
 
-            CreateWindowA("STATIC", "PID:", WS_CHILD | WS_VISIBLE,
-                25, 133, 55, 20, hwnd, NULL, g_hInstance, NULL);
-            g_hStaticPid = CreateWindowA("STATIC", "N/A",
-                WS_CHILD | WS_VISIBLE | SS_LEFT,
-                85, 133, 200, 20, hwnd, (HMENU)IDC_STATIC_PID, g_hInstance, NULL);
-
-            CreateWindowA("STATIC", "Restarts:", WS_CHILD | WS_VISIBLE,
-                25, 158, 60, 20, hwnd, NULL, g_hInstance, NULL);
-            g_hStaticRestarts = CreateWindowA("STATIC", "N/A",
-                WS_CHILD | WS_VISIBLE | SS_LEFT,
-                85, 158, 200, 20, hwnd, (HMENU)IDC_STATIC_RESTARTS, g_hInstance, NULL);
-
-            CreateWindowA("STATIC", "Last Exit Code:", WS_CHILD | WS_VISIBLE,
-                320, 108, 100, 20, hwnd, NULL, g_hInstance, NULL);
-            g_hStaticExitCode = CreateWindowA("STATIC", "N/A",
-                WS_CHILD | WS_VISIBLE | SS_LEFT,
-                425, 108, 200, 20, hwnd, (HMENU)IDC_STATIC_EXITCODE, g_hInstance, NULL);
-
-            CreateWindowA("STATIC", "CPU:", WS_CHILD | WS_VISIBLE,
-                320, 133, 100, 20, hwnd, NULL, g_hInstance, NULL);
-            g_hStaticCpu = CreateWindowA("STATIC", "N/A",
-                WS_CHILD | WS_VISIBLE | SS_LEFT,
-                425, 133, 200, 20, hwnd, (HMENU)IDC_STATIC_CPU, g_hInstance, NULL);
-
-            CreateWindowA("STATIC", "Memory:", WS_CHILD | WS_VISIBLE,
-                320, 158, 100, 20, hwnd, NULL, g_hInstance, NULL);
-            g_hStaticMem = CreateWindowA("STATIC", "N/A",
-                WS_CHILD | WS_VISIBLE | SS_LEFT,
-                425, 158, 200, 20, hwnd, (HMENU)IDC_STATIC_MEM, g_hInstance, NULL);
-
-            CreateWindowA("BUTTON", "Restart Log",
-                WS_CHILD | WS_VISIBLE | BS_GROUPBOX,
-                10, 240, 670, 265, hwnd, NULL, g_hInstance, NULL);
+            g_hBtnDemoCircuit = CreateWindowA("BUTTON", "🛡️ Breaker Demo",
+                                              WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                              665, 198, 110, 34, hwnd, (HMENU)IDC_BTN_DEMO_CIRCUIT, g_hInstance, NULL);
 
             g_hListLog = CreateWindowExA(WS_EX_CLIENTEDGE, "LISTBOX", "",
-                WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOSEL | LBS_HASSTRINGS,
-                20, 260, 650, 230, hwnd, (HMENU)IDC_LIST_LOG, g_hInstance, NULL);
+                                         WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOTIFY |
+                                         LBS_OWNERDRAWFIXED | LBS_HASSTRINGS,
+                                         20, 374, 744, 216, hwnd, (HMENU)IDC_LIST_LOG, g_hInstance, NULL);
 
-            SendMessageA(g_hEditCmd, WM_SETFONT, (WPARAM)g_hFont, TRUE);
-            SendMessageA(g_hEditConfig, WM_SETFONT, (WPARAM)g_hFont, TRUE);
-            SendMessageA(g_hBtnStart, WM_SETFONT, (WPARAM)g_hFont, TRUE);
-            SendMessageA(g_hBtnStop, WM_SETFONT, (WPARAM)g_hFont, TRUE);
-            SendMessageA(g_hBtnRestart, WM_SETFONT, (WPARAM)g_hFont, TRUE);
-            SendMessageA(g_hStaticStatus, WM_SETFONT, (WPARAM)g_hFont, TRUE);
-            SendMessageA(g_hStaticPid, WM_SETFONT, (WPARAM)g_hFont, TRUE);
-            SendMessageA(g_hStaticRestarts, WM_SETFONT, (WPARAM)g_hFont, TRUE);
-            SendMessageA(g_hStaticExitCode, WM_SETFONT, (WPARAM)g_hFont, TRUE);
-            SendMessageA(g_hStaticCpu, WM_SETFONT, (WPARAM)g_hFont, TRUE);
-            SendMessageA(g_hStaticMem, WM_SETFONT, (WPARAM)g_hFont, TRUE);
-            SendMessageA(g_hListLog, WM_SETFONT, (WPARAM)g_hFont, TRUE);
-
-            {
-                HWND hChild = GetWindow(hwnd, GW_CHILD);
-                while (hChild) {
-                    char cls[32];
-                    GetClassNameA(hChild, cls, sizeof(cls));
-                    if (strcmp(cls, "Static") == 0 || strcmp(cls, "Button") == 0) {
-                        SendMessageA(hChild, WM_SETFONT, (WPARAM)g_hFont, TRUE);
-                    }
-                    hChild = GetNextWindow(hChild, GW_HWNDNEXT);
-                }
+            HWND hChild = GetWindow(hwnd, GW_CHILD);
+            while (hChild) {
+                SendMessageA(hChild, WM_SETFONT, (WPARAM)g_hFontNormal, TRUE);
+                hChild = GetNextWindow(hChild, GW_HWNDNEXT);
             }
+            SendMessageA(g_hListLog, WM_SETFONT, (WPARAM)g_hFontCode, TRUE);
 
-            SetTimer(hwnd, IDC_TIMER_REFRESH, 1000, NULL);
+            SetTimer(hwnd, IDC_TIMER_REFRESH, 800, NULL);
             return 0;
+        }
+
+        case WM_MEASUREITEM: {
+            LPMEASUREITEMSTRUCT mis = (LPMEASUREITEMSTRUCT)lParam;
+            if (mis->CtlID == IDC_LIST_LOG) {
+                mis->itemHeight = 20;
+                return TRUE;
+            }
+            break;
+        }
+
+        case WM_DRAWITEM: {
+            LPDRAWITEMSTRUCT dis = (LPDRAWITEMSTRUCT)lParam;
+            if (dis->CtlID == IDC_LIST_LOG && dis->itemID != (UINT)-1) {
+                char text[512];
+                SendMessageA(dis->hwndItem, LB_GETTEXT, dis->itemID, (LPARAM)text);
+
+                HBRUSH hBrItem = CreateSolidBrush((dis->itemState & ODS_SELECTED) ?
+                                                  RGB(30, 41, 59) : RGB(10, 15, 29));
+                FillRect(dis->hDC, &dis->rcItem, hBrItem);
+                DeleteObject(hBrItem);
+
+                COLORREF col = RGB(226, 232, 240);
+                if (strstr(text, "[ERROR]")) {
+                    col = RGB(248, 113, 113);
+                } else if (strstr(text, "[WARN]")) {
+                    col = RGB(251, 191, 36);
+                } else if (strstr(text, "[INFO]")) {
+                    col = RGB(56, 189, 248);
+                }
+
+                SetTextColor(dis->hDC, col);
+                SetBkMode(dis->hDC, TRANSPARENT);
+                SelectObject(dis->hDC, g_hFontCode);
+
+                RECT rcText = dis->rcItem;
+                rcText.left += 8;
+                DrawTextA(dis->hDC, text, -1, &rcText, DT_SINGLELINE | DT_VCENTER);
+                return TRUE;
+            }
+            break;
         }
 
         case WM_TIMER:
             if (wParam == IDC_TIMER_REFRESH) {
-                update_status_display();
+                update_telemetry();
             }
             return 0;
 
         case WM_COMMAND:
             switch (LOWORD(wParam)) {
                 case IDC_BTN_START:
-                    handle_start_watchdog(hwnd);
+                    trigger_start();
                     break;
                 case IDC_BTN_STOP:
-                    handle_stop_watchdog();
+                    trigger_stop();
                     break;
                 case IDC_BTN_RESTART:
-                    handle_restart_child();
+                    trigger_restart();
+                    break;
+                case IDC_BTN_DEMO_CRASH:
+                    trigger_demo_crash();
+                    break;
+                case IDC_BTN_DEMO_NORMAL:
+                    trigger_demo_normal();
+                    break;
+                case IDC_BTN_DEMO_CIRCUIT:
+                    trigger_demo_circuit();
                     break;
             }
             return 0;
 
-        case WM_CTLCOLORSTATIC: {
+        case WM_CTLCOLOREDIT: {
             HDC hdc = (HDC)wParam;
-            SetBkColor(hdc, RGB(240, 240, 240));
-            return (LRESULT)g_hBgBrush;
+            SetTextColor(hdc, RGB(248, 250, 252));
+            SetBkColor(hdc, RGB(15, 23, 42));
+            return (LRESULT)g_hBrushInput;
+        }
+
+        case WM_CTLCOLORLISTBOX: {
+            HDC hdc = (HDC)wParam;
+            SetTextColor(hdc, RGB(226, 232, 240));
+            SetBkColor(hdc, RGB(10, 15, 29));
+            return (LRESULT)g_hBrushTerm;
+        }
+
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC hdc = BeginPaint(hwnd, &ps);
+            paint_custom_ui(hwnd, hdc);
+            EndPaint(hwnd, &ps);
+            return 0;
         }
 
         case WM_DESTROY:
             KillTimer(hwnd, IDC_TIMER_REFRESH);
-            if (g_hFont) {
-                DeleteObject(g_hFont);
-            }
-            if (g_hBgBrush) {
-                DeleteObject(g_hBgBrush);
-            }
+            if (g_hFontTitle) DeleteObject(g_hFontTitle);
+            if (g_hFontBold) DeleteObject(g_hFontBold);
+            if (g_hFontNormal) DeleteObject(g_hFontNormal);
+            if (g_hFontCode) DeleteObject(g_hFontCode);
+            if (g_hFontStatus) DeleteObject(g_hFontStatus);
+            if (g_hBrushBg) DeleteObject(g_hBrushBg);
+            if (g_hBrushCard) DeleteObject(g_hBrushCard);
+            if (g_hBrushInput) DeleteObject(g_hBrushInput);
+            if (g_hBrushTerm) DeleteObject(g_hBrushTerm);
+            if (g_hBrushBorder) DeleteObject(g_hBrushBorder);
             PostQuitMessage(0);
             return 0;
     }
@@ -312,8 +520,8 @@ int gui_create_window(HINSTANCE hInstance) {
     wc.lpfnWndProc = WndProc;
     wc.hInstance = hInstance;
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
-    wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
-    wc.lpszClassName = "WatchdogGUI";
+    wc.hbrBackground = NULL;
+    wc.lpszClassName = "WatchdogModernGUI";
     wc.hIcon = LoadIcon(NULL, IDI_APPLICATION);
     wc.hIconSm = LoadIcon(NULL, IDI_APPLICATION);
 
@@ -323,11 +531,11 @@ int gui_create_window(HINSTANCE hInstance) {
 
     g_hMainWnd = CreateWindowExA(
         0,
-        "WatchdogGUI",
-        "Process Restart Watchdog",
-        WS_OVERLAPPEDWINDOW & ~WS_THICKFRAME & ~WS_MAXIMIZEBOX,
+        "WatchdogModernGUI",
+        "Process Restart Watchdog • Modern Resilience Dashboard",
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
         CW_USEDEFAULT, CW_USEDEFAULT,
-        700, 550,
+        800, 640,
         NULL, NULL, hInstance, NULL
     );
 
