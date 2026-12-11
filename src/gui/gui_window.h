@@ -8,14 +8,17 @@
 #define IDC_BTN_START         1001
 #define IDC_BTN_STOP          1002
 #define IDC_BTN_RESTART       1003
-#define IDC_BTN_DEMO_CRASH    1004
-#define IDC_BTN_DEMO_NORMAL   1005
-#define IDC_BTN_DEMO_CIRCUIT  1006
 #define IDC_BTN_BROWSE        1007
-#define IDC_BTN_HELP          1008
-#define IDC_BTN_CLEAR_LOGS    1009
-#define IDC_BTN_DEMO_WINDOW   1014
 #define IDC_CHECK_RESTART     1015
+#define IDC_BTN_KILL_CHILD    1016
+#define IDC_BTN_DEMO_CRASH    1101
+#define IDC_BTN_DEMO_NORMAL   1102
+#define IDC_BTN_DEMO_CIRCUIT  1103
+#define IDC_BTN_DEMO_MEMORY   1104
+#define IDC_BTN_DEMO_WINDOW   1105
+#define IDC_BTN_HELP          1201
+#define IDC_BTN_CLEAR_LOGS    1202
+#define IDC_BTN_SAVE_REPORT   1203
 
 #define IDC_EDIT_CMD          1010
 #define IDC_EDIT_ARGS         1011

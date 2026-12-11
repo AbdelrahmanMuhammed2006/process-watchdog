@@ -19,6 +19,7 @@ typedef struct {
     int running;
     int restart_count;
     int restart_requested;
+    ULONGLONG child_started_at;
     ULONGLONG last_crash_times[100];
     int crash_time_index;
 } Watchdog;

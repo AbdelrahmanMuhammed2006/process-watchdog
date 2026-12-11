@@ -8,6 +8,28 @@
 
 static Watchdog *g_watchdog_instance;
 
+static const char *exit_code_name(DWORD code) {
+    switch (code) {
+        case 0: return "CLEAN_EXIT";
+        case 1: return "APP_CRASH";
+        case 0xC0000005u: return "ACCESS_VIOLATION";
+        case 0xC00000FDu: return "STACK_OVERFLOW";
+        default: return "UNKNOWN";
+    }
+}
+
+static void log_child_exit(Watchdog *wd, DWORD exit_code) {
+    wd->status.child_mttr_ms = wd->child_started_at
+        ? GetTickCount64() - wd->child_started_at : 0;
+    wd->status.peak_job_memory_bytes = wd->child.peak_job_memory_bytes;
+    logger_log(exit_code ? LOG_WARN : LOG_INFO,
+               "Child PID %lu exited 0x%08lX (%s), MTTR %llu ms, peak job memory %llu bytes",
+               (unsigned long)wd->child.pid, (unsigned long)exit_code,
+               exit_code_name(exit_code),
+               (unsigned long long)wd->status.child_mttr_ms,
+               (unsigned long long)wd->status.peak_job_memory_bytes);
+}
+
 static BOOL WINAPI console_ctrl_handler(DWORD ctrl_type) {
     if (ctrl_type != CTRL_C_EVENT && ctrl_type != CTRL_BREAK_EVENT &&
         ctrl_type != CTRL_CLOSE_EVENT && ctrl_type != CTRL_LOGOFF_EVENT &&
@@ -120,6 +142,18 @@ static void handle_pipe_command(Watchdog *wd) {
             logger_log(LOG_INFO, "Received RESTART command via pipe");
             if (process_terminate(&wd->child) == 0) wd->restart_requested = 1;
             else logger_log(LOG_ERROR, "Failed to stop child for restart");
+        } else if (strcmp(command, "KILL_CHILD") == 0 &&
+                   process_is_running(&wd->child) > 0) {
+            logger_log(LOG_WARN, "Received KILL_CHILD command for PID %lu",
+                       (unsigned long)wd->child.pid);
+            if (TerminateProcess(wd->child.hProcess, 1) &&
+                process_wait(&wd->child, 1000, NULL) == 0) {
+                log_child_exit(wd, 1);
+                wd->status.last_exit_code = 1;
+                wd->restart_requested = 1;
+            } else {
+                logger_log(LOG_ERROR, "Failed to force-terminate child process");
+            }
         } else if (strcmp(command, "CLEAR_LOGS") == 0) {
             if (logger_clear() == 0) {
                 wd->status.log_tail[0] = '\0';
@@ -228,7 +262,10 @@ int watchdog_run(Watchdog *wd) {
         }
         logger_log(LOG_INFO, "Starting child process (attempt %d/%d): %s",
                    wd->restart_count + 1, wd->config.max_restarts, wd->config.command);
-        if (process_start(&wd->child, wd->config.command, wd->config.args) != 0) {
+        if (process_start(&wd->child, wd->config.command, wd->config.args,
+                          wd->config.job_memory_limit_enabled,
+                          wd->config.max_memory_mb,
+                          wd->config.max_active_processes) != 0) {
             logger_log(LOG_ERROR, "Failed to start process: %s", wd->config.command);
             backoff_breaker_failure(&wd->backoff, GetTickCount64());
             wd->restart_count++;
@@ -244,6 +281,7 @@ int watchdog_run(Watchdog *wd) {
         }
         logger_log(LOG_INFO, "Child process started with PID %lu",
                    (unsigned long)wd->child.pid);
+        wd->child_started_at = GetTickCount64();
         update_status(wd, 0);
         resource_monitor_init(&wd->monitor);
         started_at = GetTickCount64();
@@ -264,9 +302,10 @@ int watchdog_run(Watchdog *wd) {
             }
             int wait_result = process_wait(&wd->child, 1000, &exit_code);
             if (wait_result == 0) {
-                logger_log(LOG_INFO, "Child process (PID %lu) exited with code %lu",
-                           (unsigned long)wd->child.pid, (unsigned long)exit_code);
+                log_child_exit(wd, exit_code);
                 update_status(wd, exit_code);
+                wd->status.child_mttr_ms = GetTickCount64() - wd->child_started_at;
+                wd->status.peak_job_memory_bytes = wd->child.peak_job_memory_bytes;
                 if (exit_code == 0 && !wd->config.restart_on_clean_exit) {
                     logger_log(LOG_INFO, "Child exited normally, not restarting");
                     wd->running = 0;
@@ -338,13 +377,22 @@ void watchdog_stop(Watchdog *wd) {
                    (unsigned long)wd->child.pid);
         if (process_terminate(&wd->child) != 0)
             logger_log(LOG_ERROR, "Failed to stop child process");
+        else {
+            wd->status.peak_job_memory_bytes = wd->child.peak_job_memory_bytes;
+            logger_log(LOG_INFO, "Peak child job memory %llu bytes",
+                       (unsigned long long)wd->status.peak_job_memory_bytes);
+        }
     }
 }
 
 void watchdog_cleanup(Watchdog *wd) {
     if (!wd) return;
     wd->running = 0;
-    if (wd->child.hProcess) process_terminate(&wd->child);
+    if (wd->child.hProcess && process_terminate(&wd->child) == 0) {
+        wd->status.peak_job_memory_bytes = wd->child.peak_job_memory_bytes;
+        logger_log(LOG_INFO, "Peak child job memory %llu bytes",
+                   (unsigned long long)wd->status.peak_job_memory_bytes);
+    }
     if (wd->hPipe != INVALID_HANDLE_VALUE) {
         pipe_server_close(wd->hPipe);
         wd->hPipe = INVALID_HANDLE_VALUE;

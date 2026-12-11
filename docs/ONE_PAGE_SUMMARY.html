@@ -30,7 +30,7 @@
     <h2>Architecture</h2>
     <p><code>main.c</code> loads CLI or configuration values and starts <code>watchdog.c</code>. The watchdog coordinates <code>process.c</code>, <code>backoff.c</code>, <code>resource_monitor.c</code>, <code>health.c</code>, <code>logger.c</code>, and <code>pipe_server.c</code>. The separate GUI uses <code>\\.\pipe\WatchdogControlPipe</code> for status and STOP/RESTART commands.</p>
     <h2>Process lifecycle</h2>
-    <p><code>CreateProcessA</code> starts a process group. Shutdown posts <code>WM_CLOSE</code>, sends <code>CTRL_BREAK_EVENT</code>, waits 1.5 seconds, then falls back to <code>TerminateProcess</code>. Handles are closed after exit.</p>
+    <p><code>CreateProcessA</code> starts a suspended child assigned to a Win32 Job Object before resume. <code>JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE</code> cleans up its process tree; optional <code>JOB_OBJECT_LIMIT_PROCESS_MEMORY</code> and <code>JOB_OBJECT_LIMIT_ACTIVE_PROCESS</code> limits bound memory/fan-out. Peak job memory is captured before close. Shutdown posts <code>WM_CLOSE</code>, sends <code>CTRL_BREAK_EVENT</code>, waits 1.5 seconds, then falls back to <code>TerminateProcess</code>.</p>
   </section>
 
   <h2>Resilience algorithms</h2>
@@ -39,7 +39,11 @@
     <li><b>Circuit breaker:</b> CLOSED allows retries; five consecutive failures open the breaker for five seconds; one HALF_OPEN probe follows cooldown. Thirty seconds of stability reset failure and delay history.</li>
     <li><b>CPU:</b> process CPU time is divided by monotonic wall time. EWMA is <code>0.3 × current + 0.7 × prior</code>. A rolling Z-score over up to eight prior samples flags <code>Z &gt; 2.5</code> with at least four baseline samples.</li>
     <li><b>Memory:</b> an eight-sample linear-regression slope flags monotonic working-set growth at or above <code>1 MB/min</code> after five observations. Static CPU/RAM thresholds are independent flags.</li>
+    <li><b>Crash decoder:</b> exit codes map to <code>CLEAN_EXIT</code>, <code>APP_CRASH</code>, <code>ACCESS_VIOLATION</code> (<code>0xC0000005</code>) and <code>STACK_OVERFLOW</code> (<code>0xC00000FD</code>).</li>
   </ul>
+
+  <h2>Dashboard and demos</h2>
+  <p>The docked dashboard draws 60-sample CPU/EWMA and RAM sparklines, shows MTTR and peak job memory, and exports <code>watchdog_report.txt</code>. Numbered demos: <b>[1] Crash Loop</b>, <b>[2] Clean Exit</b>, <b>[3] Circuit Breaker</b> (CLOSED to OPEN), <b>[4] Memory Leak</b>, and <b>[5] Window App</b> (docked and restartable).</p>
 
   <h2>Win32 and verification</h2>
   <p>Uses process creation/wait/termination, overlapped named-pipe I/O, PSAPI process-memory counters, process times, console/window shutdown, Winsock health checks, and GDI/User32 painting. <code>build.bat</code> exposes <code>all</code>, <code>core</code>, <code>gui</code>, <code>tests</code>, and <code>clean</code>; binaries are placed in <code>build/</code>.</p>

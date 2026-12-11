@@ -23,6 +23,8 @@ typedef struct {
     double memory_growth_mb_per_min;
     unsigned int anomaly_flags;
     int breaker_state;
+    ULONGLONG child_mttr_ms;
+    ULONGLONG peak_job_memory_bytes;
     char log_tail[2048];
     unsigned int log_line_count;
     unsigned long long log_sequence;

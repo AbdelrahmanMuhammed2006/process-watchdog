@@ -84,7 +84,7 @@ exit /b %ERRORLEVEL%
 :build_tests
 gcc -std=c99 -Wall -Wextra -Isrc -Itests tests\test_runner.c tests\test_backoff.c tests\test_config.c tests\test_resource_monitor.c tests\test_integration.c src\backoff.c src\config.c src\resource_monitor.c src\gui\gui_pipe.c -o build\tests.exe -lpsapi -lws2_32 -lm
 if errorlevel 1 exit /b 1
-gcc -std=c99 -Wall -Wextra tests\dummy_target.c -o build\dummy_target.exe
+gcc -std=c99 -Wall -Wextra tests\dummy_target.c -o build\dummy_target.exe -lgdi32 -luser32
 exit /b %ERRORLEVEL%
 
 :run_tests

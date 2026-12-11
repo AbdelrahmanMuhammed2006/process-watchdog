@@ -25,7 +25,7 @@ int test_integration(void) {
     if (!separator) return 1;
     *separator = '\0';
     _snprintf(command_line, sizeof(command_line),
-              "\"%s\" --command \"%s\" --args \"--exit-code 1 --sleep 100\" --max-restarts 10 --delay 25",
+              "\"%s\" --command \"%s\" --args \"--exit-code 1 --sleep 100\" --max-restarts 10 --delay 25 --job-memory-limit --max-processes 1",
               watchdog_path, target_path);
     command_line[sizeof(command_line) - 1] = '\0';
     memset(&startup, 0, sizeof(startup));
@@ -40,6 +40,9 @@ int test_integration(void) {
                        status.child_command[0] != '\0' &&
                        status.log_line_count > 0 &&
                        status.log_sequence >= status.log_line_count &&
+                       status.child_mttr_ms > 0 &&
+                       status.peak_job_memory_bytes > 0 &&
+                       strstr(status.log_tail, "APP_CRASH") != NULL &&
                        status.log_sequences[status.log_line_count - 1] ==
                            status.log_sequence &&
                        status.breaker_state == CIRCUIT_OPEN;

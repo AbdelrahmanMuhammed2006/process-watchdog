@@ -5,15 +5,15 @@
 | File | Responsibility |
 |---|---|
 | `src/main.c` | Parses CLI or configuration selection, initializes the watchdog, runs it, and cleans up. |
-| `src/config.c` | Trims key/value lines, ignores comments/malformed entries, parses bounded integers, copies strings safely, and applies defaults. |
+| `src/config.c` | Trims key/value lines, ignores comments/malformed entries, parses bounded integers, and loads optional Job Object memory/process limits. |
 | `src/config.h` | Defines `WatchdogConfig` and the default/load interfaces. |
-| `src/process.c` | Quotes the executable for `CreateProcessA`, retains process/thread handles, waits for exit, requests graceful shutdown, and force-terminates only after timeout. |
+| `src/process.c` | Quotes the executable, starts it suspended, assigns a kill-on-close Job Object and optional memory/active-process limits before resume, captures peak job memory, and performs graceful-then-forced shutdown. |
 | `src/process.h` | Defines `ManagedProcess` and lifecycle API declarations. |
 | `src/backoff.c` | Generates decorrelated-jitter retry delays and maintains breaker transitions with a small xorshift PRNG. |
 | `src/backoff.h` | Defines retry state and CLOSED/OPEN/HALF_OPEN breaker state. |
 | `src/resource_monitor.c` | Samples process CPU/memory, computes EWMA and rolling CPU Z-score, and detects sustained monotonic memory growth. |
 | `src/resource_monitor.h` | Defines sample storage, metrics, and anomaly flag bits. |
-| `src/watchdog.c` | Runs the supervisor loop, counts crashes, applies retries/breaker policy, updates telemetry, handles health checks and pipe commands, and cleans up. |
+| `src/watchdog.c` | Runs retries/breaker policy, logs decoded exit codes, MTTR and peak job memory, updates telemetry, and handles pipe commands and cleanup. |
 | `src/watchdog.h` | Aggregates watchdog configuration, child, backoff, monitor, status, pipe, and control state. |
 | `src/pipe_server.c` | Creates the named pipe and performs bounded overlapped command reads and binary status writes. |
 | `src/pipe_server.h` | Defines the pipe name, buffer size, and shared `WatchdogStatus` payload. |
@@ -22,7 +22,7 @@
 | `src/logger.c` | Serializes timestamped log writes using a Win32 critical section. |
 | `src/logger.h` | Defines log levels and logger interface. |
 | `src/gui/gui_main.c` | GUI entry point; creates the window and runs its message loop. |
-| `src/gui/gui_window.c` | Creates controls, refreshes IPC telemetry, draws dashboard cards/logs, dispatches controls, and releases GDI resources. |
+| `src/gui/gui_window.c` | Docks the dashboard, tracks its supervisor job, drives five numbered presets, draws 60-sample GDI sparklines and cards, exports reports, and releases GUI resources. |
 | `src/gui/gui_window.h` | Declares the window functions and control identifiers. |
 | `src/gui/gui_pipe.c` | Opens the watchdog pipe, requests the status structure, sends commands, and closes the client handle. |
 | `src/gui/gui_pipe.h` | Declares GUI-side pipe functions and imports the shared status type. |
@@ -31,8 +31,8 @@
 | `tests/test_backoff.c` | Verifies jitter range/variation, cap, reset, and breaker transitions. |
 | `tests/test_config.c` | Exercises whitespace/comments, malformed lines/values, defaults, bounds, and missing-file behavior. |
 | `tests/test_resource_monitor.c` | Exercises EWMA, CPU Z-score, static thresholds, and monotonic memory slope using synthetic samples. |
-| `tests/test_integration.c` | Starts the watchdog with the dummy executable, queries the named-pipe status, and verifies restart completion. |
-| `tests/dummy_target.c` | Deterministic exit/sleep child, visible test window, and gradual memory leak target. |
+| `tests/test_integration.c` | Starts the watchdog with the dummy executable, validates pipe replay, Job Object peak memory, crash decoding, and clean-exit restart policy. |
+| `tests/dummy_target.c` | Deterministic exit/sleep child, docked visible app with crash button, and gradual memory leak target. |
 
 ## Algorithms and invariants
 
@@ -40,13 +40,17 @@
 
 Let `b` be the positive base delay, `m` the configured cap, and `p` the previous delay. The next delay is sampled uniformly from `b` through `min(m, 3p)`. Thus, retries are decorrelated rather than a fixed synchronized exponential series, while never exceeding `m`. `backoff_reset` restores the base delay and zero attempts.
 
-The breaker increments consecutive failures in CLOSED. At five failures it enters OPEN and records a monotonic open timestamp. It rejects launches during a five-second cooldown, then transitions to HALF_OPEN and grants one probe. Probe failure reopens it; a stable process (30 seconds) or explicit success closes it and resets failures.
+The breaker increments consecutive failures in CLOSED. At five failures it enters OPEN and records a monotonic open timestamp. It rejects launches during a five-second cooldown, then transitions to HALF_OPEN and grants one probe. Probe failure reopens it; a stable process (30 seconds) or explicit success closes it and resets failures. Retry delay is decorrelated jitter sampled from the base through `min(cap, 3 × previous)`; the cap bounds waiting while randomization de-synchronizes repeated failures.
 
 ### Resource monitor
 
 CPU percentage is `100 × Δ(process kernel + user time) / Δ(monotonic wall time)`, with Windows process-time units and wall time converted to the same 100-nanosecond scale. The EWMA is `Eₜ = 0.3Xₜ + 0.7Eₜ₋₁`. The rolling Z-score compares the current sample to up to eight prior samples; at least four are required. If the baseline variance is effectively zero, a strictly higher current sample is flagged. The threshold is strictly greater than 2.5.
 
 For memory, the monitor keeps eight working-set observations and their monotonic timestamps. After five points, it checks that values are nondecreasing and calculates least-squares MB/min slope. A slope of at least 1 MB/min sets the RAM-growth bit. These anomaly bits do not themselves kill the child; static CPU/RAM thresholds and the two statistical indicators are reported to pipe and GUI telemetry.
+
+### Job Object sandbox and exit decoding
+
+The child is created suspended so `process.c` can assign it to a Job Object and set `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` before the target executes. If configured, `JOB_OBJECT_LIMIT_PROCESS_MEMORY` uses `max_memory_mb`; `JOB_OBJECT_LIMIT_ACTIVE_PROCESS` uses `max_active_processes` to bound child process creation. Closing the job after exit captures peak job memory and terminates any remaining members. The logger maps exit status `0` to `CLEAN_EXIT`, `1` to `APP_CRASH`, `0xC0000005` to `ACCESS_VIOLATION`, and `0xC00000FD` to `STACK_OVERFLOW`.
 
 ## Win32 and system-library calls
 
@@ -56,6 +60,8 @@ For memory, the monitor keeps eight working-set observations and their monotonic
 | `WaitForSingleObject` | Polls/awaits child, pipe I/O, and integration-test process completion. `WAIT_TIMEOUT` means the process is still alive. |
 | `GetExitCodeProcess` | Reads the final child/test-process exit code after a signaled wait. |
 | `TerminateProcess` | Last-resort child shutdown after graceful signaling times out; also bounds failed integration tests. |
+| `CreateJobObjectA`, `SetInformationJobObject`, `AssignProcessToJobObject` | Creates a scoped kill-on-close child sandbox and applies optional memory and active-process limits before resume. |
+| `QueryInformationJobObject`, `TerminateJobObject` | Reads peak job memory and stops only the GUI-owned session job if graceful supervisor shutdown times out. |
 | `CloseHandle` | Releases process, thread, event, pipe-client, and pipe-server handles. |
 | `EnumWindows`, `GetWindowThreadProcessId`, `PostMessageA` | Finds top-level windows owned by the child and posts `WM_CLOSE`. |
 | `GenerateConsoleCtrlEvent` | Sends `CTRL_BREAK_EVENT` to the child process group before forced termination. |
@@ -75,11 +81,12 @@ For memory, the monitor keeps eight working-set observations and their monotonic
 | `CreateFileA`, `WaitNamedPipeA`, `SetNamedPipeHandleState` | GUI opens the named pipe, waits for a busy server, and selects message mode. |
 | `GetModuleFileNameA` | Locates the GUI executable directory so it can start the adjacent watchdog binary. |
 | `GetTempPathA`, `GetTempFileNameA`, `DeleteFileA` | Creates and removes unique temporary files in config tests. |
-| `GetFullPathNameA` | Resolves integration-test paths to the built executables. |
+| `GetModuleFileNameA` | Resolves the test executable's directory for locating sibling integration binaries and the GUI's companion binaries. |
 | `RegisterClassExA`, `CreateWindowExA`, `CreateWindowA`, `LoadCursor`, `LoadIcon` | Registers and constructs the dashboard window and controls. |
+| `SystemParametersInfoA`, `GetWindowRect`, `SetWindowPos`, `GetSystemMetrics`, `FindWindowA` | Docks the dashboard and demo application relative to the work area and screen bounds. |
 | `ShowWindow`, `UpdateWindow`, `GetMessageA`, `TranslateMessage`, `DispatchMessageA`, `DefWindowProcA`, `PostQuitMessage` | Displays the GUI and drives its standard Win32 message loop. |
 | `SetTimer`, `KillTimer`, `InvalidateRect`, `SendMessageA`, `GetWindowTextA`, `SetWindowTextA`, `GetWindow`, `GetNextWindow` | Refreshes telemetry and manages input/control/list-box state. |
-| `GetClientRect`, `BeginPaint`, `EndPaint`, `FillRect`, `SetBkMode`, `SetTextColor`, `TextOutA`, `DrawTextA`, `SelectObject`, `CreatePen`, `CreateSolidBrush`, `RoundRect`, `DeleteObject` | Paints dashboard cards and releases GDI objects. |
+| `GetClientRect`, `BeginPaint`, `EndPaint`, `FillRect`, `SetBkMode`, `SetTextColor`, `TextOutA`, `DrawTextA`, `SelectObject`, `CreatePen`, `CreateSolidBrush`, `RoundRect`, `MoveToEx`, `LineTo`, `DeleteObject` | Double-buffers dashboard cards, draws CPU/EWMA/RAM sparklines, and releases GDI objects. |
 | `MessageBoxA` | Presents GUI launch/input errors. |
 
 ## Build and verification status
@@ -94,22 +101,26 @@ Use `build.bat all` or `make all`; `build.bat core`, `gui`, `tests`, and `clean`
 - **Arguments:** command-line arguments passed to the target.
 - **Max Retries:** maximum supervisor launch/restart attempts.
 - **Delay (ms):** initial retry delay; later retries use capped decorrelated jitter.
-- **Start:** creates a hidden watchdog supervisor inside the GUI's kill-on-close Job Object.
-- **Stop:** sends the supervisor a graceful STOP request; the watchdog shuts down its child.
+- **Start Supervisor:** creates a hidden, tracked supervisor process in a session Job Object.
+- **Stop Supervisor:** sends STOP and waits for child cleanup, then terminates only the tracked session job if needed.
 - **Restart:** requests a child restart while keeping the supervisor alive.
-- **[!] Crash Demo:** launches `cmd.exe /c exit 1` repeatedly to show retry behavior.
-- **[OK] Clean Exit:** launches `cmd.exe /c exit 0` to demonstrate the no-restart normal-exit path.
-- **[CB] Breaker Demo:** launches a repeatedly failing command with short retry delays.
+- **Kill Child (Crash):** terminates the supervised child with exit code 1, triggering restart policy.
+- **[1] Crash Loop:** runs `dummy_target.exe --exit-code 1 --sleep 150` with 3 retries and 400 ms delay.
+- **[2] Clean Exit:** runs `--exit-code 0 --sleep 200` with Always Restart off.
+- **[3] Circuit Breaker:** runs `--exit-code 1 --sleep 50` with 6 retries and 300 ms delay; repeated failures move CLOSED to OPEN.
+- **[4] Memory Leak:** allocates 1 MB per second so the working-set slope can raise MEMORY LEAK.
+- **[5] Window App:** creates a 360x260 dark window docked to the dashboard with PID, uptime, and Simulate Crash; Always Restart is enabled.
 - **[?] Help:** displays built-in usage and telemetry descriptions.
 - **[X] Clear Logs:** truncates the supervisor's active log file through the named-pipe control protocol and clears the GUI log list.
-- **Always Restart (even Exit 0):** opts into restarting a child that exits successfully; **[APP] Window Demo** demonstrates this by relaunching the window after it is closed.
-- Closing the dashboard closes its Job Object. Windows then terminates all assigned supervisors and their descendants, avoiding orphaned processes.
+- **[S] Save Report:** exports current telemetry and visible logs to `watchdog_report.txt` beside the GUI.
+- **Always Restart (even Exit 0):** opts into restarting a child that exits successfully; **[5] Window App** demonstrates this by relaunching the window after it is closed.
+- Closing the dashboard closes the tracked supervisor Job Object; the watchdog's child Job Object cleans its process tree without affecting unrelated processes.
 
 ### Telemetry and walkthrough
 
-The supervisor card reports STANDBY/RUNNING/STOPPED/CRASHED. The breaker badge is green for CLOSED, amber for HALF_OPEN (one probe after cooldown), and red for OPEN (retries paused). CPU reports the current percentage, EWMA `0.3 × current + 0.7 × prior`, and rolling Z-score; Z > 2.5 is a red spike alert. RAM reports working-set MB and the rolling memory slope. Static CPU/RAM threshold violations, CPU spikes, and sustained RAM growth appear in the red anomaly line. The log list updates only when its IPC tail changes and scrolls to the newest entry.
+The supervisor card reports STANDBY/RUNNING/STOPPED/FINISHED; the child card shows PID, restart count, MTTR, last exit, and peak job memory. The breaker badge is green for CLOSED, amber for HALF_OPEN (one probe after cooldown), and red for OPEN (retries paused). CPU reports current percentage, EWMA `0.3 × current + 0.7 × prior`, rolling Z-score, and 60-sample CPU/EWMA sparklines; Z > 2.5 is a red spike alert. RAM reports working-set MB, growth slope, and a 60-sample sparkline; sustained growth shows a red MEMORY LEAK badge. Exit values decode CLEAN_EXIT, APP_CRASH, ACCESS_VIOLATION, and STACK_OVERFLOW. Presets stop the previous GUI-owned process job before starting, avoiding name-based termination of unrelated processes.
 
-To demonstrate: use **[OK] Clean Exit** and observe FINISHED with a zero exit; run **[!] Crash Demo** and observe restart increments; try **[CB] Breaker Demo** to trigger recovery-state changes; use **[APP] Window Demo**, close its window, and observe the clean-exit restart; use **Browse...** and **Start** to monitor a real long-running executable; check CPU/RAM metrics, use **[X] Clear Logs**, then **Stop**. Closing the GUI demonstrates kill-on-job-close cleanup. The GUI resolves its companion executables beside itself, replays the supervisor's recent log ring on connect, and keeps the last snapshot/history through disconnects.
+To demonstrate, run **[1]** to observe APP_CRASH and retries, **[2]** to see a clean stop, **[3]** to watch the breaker open, **[4]** to see the memory anomaly, and **[5]** to close/reopen the docked app. Export with **[S]**, clear with **[X]**, then stop the supervisor or close the dashboard to verify process-tree cleanup.
 
 ## 15 viva questions and answers
 

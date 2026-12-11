@@ -25,14 +25,23 @@ int gui_pipe_resolve_executable(const char *name, char *path, size_t capacity) {
 }
 
 HANDLE gui_pipe_connect(void) {
-    HANDLE pipe = CreateFileA(PIPE_NAME, GENERIC_READ | GENERIC_WRITE, 0,
-                             NULL, OPEN_EXISTING, 0, NULL);
-    if (pipe == INVALID_HANDLE_VALUE && GetLastError() == ERROR_PIPE_BUSY) {
-        if (!WaitNamedPipeA(PIPE_NAME, 5000)) return INVALID_HANDLE_VALUE;
+    ULONGLONG deadline = GetTickCount64() + 5000;
+    HANDLE pipe;
+    for (;;) {
         pipe = CreateFileA(PIPE_NAME, GENERIC_READ | GENERIC_WRITE, 0,
                            NULL, OPEN_EXISTING, 0, NULL);
+        if (pipe != INVALID_HANDLE_VALUE) break;
+        if (GetLastError() != ERROR_PIPE_BUSY) return INVALID_HANDLE_VALUE;
+        {
+            ULONGLONG now = GetTickCount64();
+            DWORD remaining;
+            if (now >= deadline) return INVALID_HANDLE_VALUE;
+            remaining = (DWORD)(deadline - now);
+            if (remaining > 100) remaining = 100;
+            WaitNamedPipeA(PIPE_NAME, remaining);
+        }
     }
-    if (pipe != INVALID_HANDLE_VALUE) {
+    {
         DWORD mode = PIPE_READMODE_MESSAGE;
         if (!SetNamedPipeHandleState(pipe, &mode, NULL, NULL)) {
             CloseHandle(pipe);

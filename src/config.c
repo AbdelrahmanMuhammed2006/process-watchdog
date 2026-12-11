@@ -47,6 +47,7 @@ void config_set_defaults(WatchdogConfig *cfg) {
     cfg->max_memory_mb = 512;
     cfg->crash_window_seconds = 60;
     cfg->max_crashes_in_window = 5;
+    cfg->max_active_processes = 0;
 }
 
 int config_load(const char *filepath, WatchdogConfig *cfg) {
@@ -94,6 +95,8 @@ int config_load(const char *filepath, WatchdogConfig *cfg) {
             SET_INT("max_crashes_in_window", max_crashes_in_window, 1, 100)
             SET_INT("restart_on_clean_exit", restart_on_clean_exit, 0, 1)
             SET_INT("restart_on_normal_exit", restart_on_clean_exit, 0, 1)
+            SET_INT("job_memory_limit_enabled", job_memory_limit_enabled, 0, 1)
+            SET_INT("max_active_processes", max_active_processes, 0, 4096)
             { }
 #undef SET_INT
         }

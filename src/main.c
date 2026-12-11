@@ -9,7 +9,9 @@
 static void print_usage(const char *prog) {
     fprintf(stderr, "Usage:\n");
     fprintf(stderr, "  %s <config_file>\n", prog);
-    fprintf(stderr, "  %s --command \"program.exe\" [--max-restarts N] [--delay MS]\n", prog);
+    fprintf(stderr, "  %s --command \"program.exe\" [--max-restarts N] [--delay MS]\n"
+                    "      [--restart-on-clean-exit] [--resource-monitor]\n"
+                    "      [--job-memory-limit] [--max-processes N]\n", prog);
 }
 
 int main(int argc, char *argv[]) {
@@ -45,6 +47,10 @@ int main(int argc, char *argv[]) {
                 cli_config.restart_on_clean_exit = 1;
             } else if (strcmp(argv[i], "--resource-monitor") == 0) {
                 cli_config.resource_monitor_enabled = 1;
+            } else if (strcmp(argv[i], "--job-memory-limit") == 0) {
+                cli_config.job_memory_limit_enabled = 1;
+            } else if (strcmp(argv[i], "--max-processes") == 0 && i + 1 < argc) {
+                cli_config.max_active_processes = atoi(argv[++i]);
             } else {
                 fprintf(stderr, "Unknown option: %s\n", argv[i]);
                 print_usage(argv[0]);

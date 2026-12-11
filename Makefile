@@ -26,7 +26,7 @@ build/watchdog-gui.exe: src/gui/gui_main.c src/gui/gui_window.c src/gui/gui_pipe
 	$(CC) $(CFLAGS) -mwindows src/gui/gui_main.c src/gui/gui_window.c src/gui/gui_pipe.c $(filter-out src/main.c,$(CORE_SOURCES)) -o $@ $(GUI_LIBS)
 
 build/dummy_target.exe: tests/dummy_target.c | build
-	$(CC) $(CFLAGS) $< -o $@ -luser32
+	$(CC) $(CFLAGS) $< -o $@ -lgdi32 -luser32
 
 build/tests.exe: $(TEST_SOURCES) | build
 	$(CC) $(CFLAGS) $(TEST_SOURCES) -o $@ $(COMMON_LIBS)
