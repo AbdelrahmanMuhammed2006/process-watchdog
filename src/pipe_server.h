@@ -16,6 +16,11 @@ typedef struct {
     char last_restart_time[64];
     double cpu_percent;
     double memory_mb;
+    double cpu_ewma;
+    double cpu_zscore;
+    double memory_growth_mb_per_min;
+    unsigned int anomaly_flags;
+    int breaker_state;
     char log_tail[2048];
 } WatchdogStatus;
 

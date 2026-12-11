@@ -1,123 +1,71 @@
-#define _CRT_SECURE_NO_WARNINGS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <stdio.h>
 #include <string.h>
 #include "pipe_server.h"
 
 HANDLE pipe_server_create(void) {
-    HANDLE hPipe = CreateNamedPipeA(
+    return CreateNamedPipeA(
         PIPE_NAME,
         PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
         PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
-        1,
-        PIPE_BUF_SIZE,
-        PIPE_BUF_SIZE,
-        0,
-        NULL
-    );
-
-    if (hPipe == INVALID_HANDLE_VALUE) {
-        return INVALID_HANDLE_VALUE;
-    }
-
-    return hPipe;
+        1, PIPE_BUF_SIZE, PIPE_BUF_SIZE, 0, NULL);
 }
 
-int pipe_server_send_status(HANDLE hPipe, const WatchdogStatus *status) {
-    if (hPipe == INVALID_HANDLE_VALUE || !status) {
+static int finish_operation(HANDLE pipe, OVERLAPPED *operation, BOOL result,
+                            DWORD *transferred, DWORD timeout_ms) {
+    DWORD error;
+    if (result) return 0;
+    error = GetLastError();
+    if (error != ERROR_IO_PENDING) return -1;
+    if (WaitForSingleObject(operation->hEvent, timeout_ms) != WAIT_OBJECT_0) {
+        CancelIoEx(pipe, operation);
+        GetOverlappedResult(pipe, operation, transferred, TRUE);
         return -1;
     }
+    return GetOverlappedResult(pipe, operation, transferred, FALSE) ? 0 : -1;
+}
 
-    char buf[PIPE_BUF_SIZE];
-    int len = _snprintf(buf, sizeof(buf),
-        "%s|%lu|%d|%d|%lu|%s|%.2f|%.2f|%s",
-        status->child_command,
-        (unsigned long)status->child_pid,
-        status->child_running,
-        status->restart_count,
-        (unsigned long)status->last_exit_code,
-        status->last_restart_time,
-        status->cpu_percent,
-        status->memory_mb,
-        status->log_tail
-    );
-
-    if (len < 0) {
-        return -1;
-    }
-
+int pipe_server_send_status(HANDLE pipe, const WatchdogStatus *status) {
+    OVERLAPPED operation;
     DWORD written = 0;
-    OVERLAPPED ol;
-    memset(&ol, 0, sizeof(ol));
-    ol.hEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
-
-    if (!ol.hEvent) {
+    int result;
+    if (pipe == INVALID_HANDLE_VALUE || !status || sizeof(*status) > PIPE_BUF_SIZE)
         return -1;
-    }
-
-    BOOL result = WriteFile(hPipe, buf, (DWORD)len, &written, &ol);
-
-    if (!result) {
-        if (GetLastError() == ERROR_IO_PENDING) {
-            WaitForSingleObject(ol.hEvent, 1000);
-            GetOverlappedResult(hPipe, &ol, &written, FALSE);
-        } else {
-            CloseHandle(ol.hEvent);
-            return -1;
-        }
-    }
-
-    CloseHandle(ol.hEvent);
-    return 0;
+    memset(&operation, 0, sizeof(operation));
+    operation.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+    if (!operation.hEvent) return -1;
+    result = finish_operation(pipe, &operation,
+                              WriteFile(pipe, status, sizeof(*status), &written, &operation),
+                              &written, 1000);
+    CloseHandle(operation.hEvent);
+    return result == 0 && written == sizeof(*status) ? 0 : -1;
 }
 
-int pipe_server_read_command(HANDLE hPipe, char *cmd_buf, int buf_size) {
-    if (hPipe == INVALID_HANDLE_VALUE || !cmd_buf || buf_size <= 0) {
-        return -1;
+int pipe_server_read_command(HANDLE pipe, char *command, int capacity) {
+    OVERLAPPED operation;
+    DWORD read_count = 0;
+    BOOL result;
+    int completed;
+    if (pipe == INVALID_HANDLE_VALUE || !command || capacity < 2) return -1;
+    memset(&operation, 0, sizeof(operation));
+    operation.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+    if (!operation.hEvent) return -1;
+    result = ReadFile(pipe, command, (DWORD)capacity - 1, &read_count, &operation);
+    completed = finish_operation(pipe, &operation, result, &read_count, 100);
+    if (completed != 0) {
+        DWORD error = GetLastError();
+        CloseHandle(operation.hEvent);
+        return error == ERROR_BROKEN_PIPE || error == ERROR_OPERATION_ABORTED ? 0 : -1;
     }
-
-    OVERLAPPED ol;
-    memset(&ol, 0, sizeof(ol));
-    ol.hEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
-
-    if (!ol.hEvent) {
-        return -1;
-    }
-
-    DWORD bytesRead = 0;
-    BOOL result = ReadFile(hPipe, cmd_buf, (DWORD)(buf_size - 1), &bytesRead, &ol);
-
-    if (!result) {
-        DWORD err = GetLastError();
-        if (err == ERROR_IO_PENDING) {
-            DWORD wait = WaitForSingleObject(ol.hEvent, 100);
-            if (wait == WAIT_OBJECT_0) {
-                GetOverlappedResult(hPipe, &ol, &bytesRead, FALSE);
-            } else {
-                CancelIo(hPipe);
-                CloseHandle(ol.hEvent);
-                return 0;
-            }
-        } else {
-            CloseHandle(ol.hEvent);
-            return (err == ERROR_BROKEN_PIPE) ? 0 : -1;
-        }
-    }
-
-    CloseHandle(ol.hEvent);
-
-    if (bytesRead > 0) {
-        cmd_buf[bytesRead] = '\0';
-        return 1;
-    }
-
-    return 0;
+    CloseHandle(operation.hEvent);
+    if (read_count >= (DWORD)capacity) return -1;
+    command[read_count] = '\0';
+    return read_count ? 1 : 0;
 }
 
-void pipe_server_close(HANDLE hPipe) {
-    if (hPipe != INVALID_HANDLE_VALUE) {
-        DisconnectNamedPipe(hPipe);
-        CloseHandle(hPipe);
+void pipe_server_close(HANDLE pipe) {
+    if (pipe != INVALID_HANDLE_VALUE && pipe != NULL) {
+        DisconnectNamedPipe(pipe);
+        CloseHandle(pipe);
     }
 }

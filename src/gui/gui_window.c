@@ -5,6 +5,8 @@
 #include <string.h>
 #include "gui_window.h"
 #include "gui_pipe.h"
+#include "../backoff.h"
+#include "../resource_monitor.h"
 
 static HWND g_hMainWnd = NULL;
 static HINSTANCE g_hInstance = NULL;
@@ -44,6 +46,29 @@ static int g_live_restarts = 0;
 static DWORD g_live_pid = 0;
 static DWORD g_live_exit_code = 0;
 static int g_live_running = 0;
+
+static void append_anomaly(char *text, size_t capacity, const char *name, int *first) {
+    size_t length = strlen(text);
+    if (length >= capacity) return;
+    _snprintf(text + length, capacity - length, "%s%s", *first ? "" : ", ", name);
+    text[capacity - 1] = '\0';
+    *first = 0;
+}
+
+static void format_anomalies(char *text, size_t capacity, unsigned int flags) {
+    int first = 1;
+    _snprintf(text, capacity, "Anomalies: ");
+    text[capacity - 1] = '\0';
+    if (flags & RESOURCE_ANOMALY_CPU_THRESHOLD)
+        append_anomaly(text, capacity, "CPU threshold", &first);
+    if (flags & RESOURCE_ANOMALY_MEMORY_THRESHOLD)
+        append_anomaly(text, capacity, "RAM threshold", &first);
+    if (flags & RESOURCE_ANOMALY_CPU_ZSCORE)
+        append_anomaly(text, capacity, "CPU Z-score", &first);
+    if (flags & RESOURCE_ANOMALY_MEMORY_GROWTH)
+        append_anomaly(text, capacity, "RAM growth", &first);
+    if (first) append_anomaly(text, capacity, "none", &first);
+}
 
 static void start_watchdog_process(const char *cmd, const char *args, int max_restarts, int delay_ms) {
     char exe_dir[MAX_PATH];
@@ -260,6 +285,19 @@ static void paint_custom_ui(HWND hwnd, HDC hdc) {
         TextOutA(hdc, start_x + 12, card_y + 36, "STOPPED", 7);
     }
 
+    {
+        const char *breaker = "CLOSED";
+        char breaker_text[48];
+        if (g_status_connected && g_latest_status.breaker_state == CIRCUIT_OPEN)
+            breaker = "OPEN";
+        else if (g_status_connected && g_latest_status.breaker_state == CIRCUIT_HALF_OPEN)
+            breaker = "HALF-OPEN";
+        _snprintf(breaker_text, sizeof(breaker_text), "Breaker: %s", breaker);
+        SetTextColor(hdc, RGB(203, 213, 225));
+        SelectObject(hdc, g_hFontNormal);
+        TextOutA(hdc, start_x + 12, card_y + 64, breaker_text, (int)strlen(breaker_text));
+    }
+
     SelectObject(hdc, g_hFontNormal);
     char buf[128];
     if (g_status_connected && g_live_running) {
@@ -278,6 +316,11 @@ static void paint_custom_ui(HWND hwnd, HDC hdc) {
     SelectObject(hdc, g_hFontStatus);
     SetTextColor(hdc, (g_live_cpu > 80.0) ? RGB(239, 68, 68) : RGB(56, 189, 248));
     TextOutA(hdc, start_x + 2 * (card_w + card_gap) + 12, card_y + 36, buf, (int)strlen(buf));
+    _snprintf(buf, sizeof(buf), "EWMA %.1f%%  Z %.2f",
+              g_latest_status.cpu_ewma, g_latest_status.cpu_zscore);
+    SelectObject(hdc, g_hFontNormal);
+    SetTextColor(hdc, RGB(148, 163, 184));
+    TextOutA(hdc, start_x + 2 * (card_w + card_gap) + 12, card_y + 58, buf, (int)strlen(buf));
 
     int bar_x = start_x + 2 * (card_w + card_gap) + 12;
     int bar_y = card_y + 68;
@@ -307,9 +350,18 @@ static void paint_custom_ui(HWND hwnd, HDC hdc) {
     SetTextColor(hdc, RGB(148, 163, 184));
     TextOutA(hdc, start_x + 3 * (card_w + card_gap) + 12, card_y + 64, "Physical Working Set", 20);
 
+    {
+        char anomalies[160];
+        format_anomalies(anomalies, sizeof(anomalies),
+                         g_status_connected ? g_latest_status.anomaly_flags : 0);
+        SelectObject(hdc, g_hFontNormal);
+        SetTextColor(hdc, RGB(251, 191, 36));
+        TextOutA(hdc, 24, 344, anomalies, (int)strlen(anomalies));
+    }
+
     SelectObject(hdc, g_hFontBold);
     SetTextColor(hdc, RGB(56, 189, 248));
-    TextOutA(hdc, 24, 350, "LIVE SUPERVISOR LOG STREAM (NAMED PIPE IPC)", 43);
+    TextOutA(hdc, 24, 366, "LIVE SUPERVISOR LOG STREAM (NAMED PIPE IPC)", 43);
 
     DeleteObject(hPenBorder);
 }
@@ -386,7 +438,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             g_hListLog = CreateWindowExA(WS_EX_CLIENTEDGE, "LISTBOX", "",
                                          WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOTIFY |
                                          LBS_OWNERDRAWFIXED | LBS_HASSTRINGS,
-                                         20, 374, 744, 216, hwnd, (HMENU)IDC_LIST_LOG, g_hInstance, NULL);
+                                         20, 390, 744, 240, hwnd, (HMENU)IDC_LIST_LOG, g_hInstance, NULL);
 
             HWND hChild = GetWindow(hwnd, GW_CHILD);
             while (hChild) {
@@ -535,7 +587,7 @@ int gui_create_window(HINSTANCE hInstance) {
         "Process Restart Watchdog • Modern Resilience Dashboard",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
         CW_USEDEFAULT, CW_USEDEFAULT,
-        800, 640,
+        800, 680,
         NULL, NULL, hInstance, NULL
     );
 

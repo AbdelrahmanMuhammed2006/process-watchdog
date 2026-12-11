@@ -8,6 +8,9 @@
 
 int health_check_tcp(const char *host, int port, int timeout_ms) {
     WSADATA wsa;
+    int connect_result, socket_error = 0, error_size = sizeof(socket_error);
+    int success = 0;
+    if (!host || port < 1 || port > 65535 || timeout_ms < 0) return 0;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
         return 0;
     }
@@ -19,7 +22,11 @@ int health_check_tcp(const char *host, int port, int timeout_ms) {
     }
 
     u_long mode = 1;
-    ioctlsocket(sock, FIONBIO, &mode);
+    if (ioctlsocket(sock, FIONBIO, &mode) == SOCKET_ERROR) {
+        closesocket(sock);
+        WSACleanup();
+        return 0;
+    }
 
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
@@ -37,7 +44,12 @@ int health_check_tcp(const char *host, int port, int timeout_ms) {
         memcpy(&addr.sin_addr, he->h_addr_list[0], he->h_length);
     }
 
-    connect(sock, (struct sockaddr *)&addr, sizeof(addr));
+    connect_result = connect(sock, (struct sockaddr *)&addr, sizeof(addr));
+    if (connect_result == SOCKET_ERROR && WSAGetLastError() != WSAEWOULDBLOCK) {
+        closesocket(sock);
+        WSACleanup();
+        return 0;
+    }
 
     fd_set writefds;
     fd_set exceptfds;
@@ -50,12 +62,10 @@ int health_check_tcp(const char *host, int port, int timeout_ms) {
     tv.tv_sec = timeout_ms / 1000;
     tv.tv_usec = (timeout_ms % 1000) * 1000;
 
-    int result = select(0, NULL, &writefds, &exceptfds, &tv);
-
-    int success = 0;
-    if (result > 0 && FD_ISSET(sock, &writefds) && !FD_ISSET(sock, &exceptfds)) {
-        success = 1;
-    }
+    if (select(0, NULL, &writefds, &exceptfds, &tv) > 0 &&
+        FD_ISSET(sock, &writefds) && !FD_ISSET(sock, &exceptfds) &&
+        getsockopt(sock, SOL_SOCKET, SO_ERROR, (char *)&socket_error, &error_size) == 0 &&
+        socket_error == 0) success = 1;
 
     closesocket(sock);
     WSACleanup();
