@@ -83,7 +83,7 @@ Shutdown posts `WM_CLOSE` to the child's windows and sends `CTRL_BREAK_EVENT`, w
 ## Submission and study materials
 
 - **[Executive one-page summary (PDF)](docs/ONE_PAGE_SUMMARY.pdf)** — printable A4 brief with an inline, verified repository QR code. [HTML source](docs/ONE_PAGE_SUMMARY.html) · [Markdown source](docs/ONE_PAGE_SUMMARY.md).
-- **[Complete academic reference — PDF](docs/Process_Watchdog_Complete_Reference.pdf)** — nine parts covering architecture, API contracts, operating modes, evidence, and every checked-in C/header source line with a line-by-line explanation. [Offline HTML source](docs/Process_Watchdog_Complete_Reference.html).
+- **[Complete academic reference — PDF](docs/Process_Watchdog_Complete_Reference.pdf)** — concise English A4 executive reference covering architecture, Win32 internals, focused code snippets, all source/test file roles, GUI controls, demos, formulas, screenshots, and viva Q&A. [Offline HTML source](docs/Process_Watchdog_Complete_Reference.html).
 - [Project report (Markdown)](docs/PROJECT_REPORT.md) and [offline printable report](docs/PROJECT_REPORT.html)
 - [Viva study guide](docs/VIVA_STUDY_GUIDE.md)
 - [Interactive desktop team guide](docs/TEAM_MASTER_GUIDE.html), [Android edition](docs/TEAM_MASTER_GUIDE_ANDROID.html), and [iPhone edition](docs/TEAM_MASTER_GUIDE_IPHONE.html)
@@ -91,4 +91,4 @@ Shutdown posts `WM_CLOSE` to the child's windows and sends `CTRL_BREAK_EVENT`, w
 - [Setup/build/test verification](verify_setup.bat)
 - [Screenshots and annotated workspace render](docs/assets/)
 
-All HTML guides embed their styles, scripts, diagrams, and screenshot data locally; they are designed to work offline when opened from a file, removable storage, or a messaging-app attachment. The report's team/student fields are intentionally placeholders until the team supplies verified identities. Performance tables distinguish measured results from values that have not been benchmarked.
+All HTML guides embed their styles, scripts, diagrams, and screenshot data locally; they are designed to work offline when opened from a file, removable storage, or a messaging-app attachment. Team/student fields are marked as not supplied until verified roster information is available. Performance claims distinguish measured results from values that have not been benchmarked.
