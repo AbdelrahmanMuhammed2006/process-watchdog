@@ -17,7 +17,7 @@ int test_integration(void) {
         !GetFullPathNameA("build\\dummy_target.exe", MAX_PATH, target_path, NULL))
         return 1;
     _snprintf(command_line, sizeof(command_line),
-              "\"%s\" --command \"%s\" --args \"--exit-code 1 --sleep 500\" --max-restarts 2 --delay 50",
+              "\"%s\" --command \"%s\" --args \"--exit-code 1 --sleep 2500\" --max-restarts 2 --delay 50",
               watchdog_path, target_path);
     command_line[sizeof(command_line) - 1] = '\0';
     memset(&startup, 0, sizeof(startup));

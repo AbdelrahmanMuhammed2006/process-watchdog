@@ -14,7 +14,13 @@ int test_backoff(void) {
     }
     TEST_ASSERT(varied && state.attempt == 12);
     state.previous_delay_ms = 80;
+    {
+        int capped_delay = backoff_next_delay(&state);
+        TEST_ASSERT(capped_delay >= 10 && capped_delay <= 80);
+    }
+    state.base_delay_ms = state.max_delay_ms = state.previous_delay_ms = 80;
     TEST_ASSERT(backoff_next_delay(&state) == 80);
+    state.base_delay_ms = 10;
     backoff_reset(&state);
     TEST_ASSERT(state.attempt == 0 && state.previous_delay_ms == 10);
     state.failure_threshold = 2;

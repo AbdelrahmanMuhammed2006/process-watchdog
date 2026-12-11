@@ -43,7 +43,7 @@
 
   <h2>Win32 and verification</h2>
   <p>Uses process creation/wait/termination, overlapped named-pipe I/O, PSAPI process-memory counters, process times, console/window shutdown, Winsock health checks, and GDI/User32 painting. <code>build.bat</code> exposes <code>all</code>, <code>core</code>, <code>gui</code>, <code>tests</code>, and <code>clean</code>; binaries are placed in <code>build/</code>.</p>
-  <p>The suites cover backoff, configuration parsing/clamps, synthetic resource metrics, and a dummy-process restart/status-pipe integration flow. GCC/Clang/MSVC and GNU Make were absent in the inspected environment, so compilation and runtime tests remain unverified.</p>
+  <p>The suites cover backoff, configuration parsing/clamps, synthetic resource metrics, and a dummy-process restart/status-pipe integration flow. The batch wrapper uses GNU Make when available and falls back to direct GCC builds.</p>
   <footer>Windows-only C project · Source: src/ · Tests: tests/ · Build: MinGW-w64 + GNU Make</footer>
 </main>
 </body>

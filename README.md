@@ -14,7 +14,7 @@ A Windows supervisor for launching a child process, observing its health, and re
 
 ## Build
 
-Install MinGW-w64 with GCC and GNU Make, then run from the repository root:
+Install MSYS2 MinGW-w64 with GCC and GNU Make (or MinGW-w64 GCC alone for the batch fallback), then run from the repository root:
 
 ```bat
 build.bat all
@@ -24,7 +24,7 @@ build.bat tests
 build.bat clean
 ```
 
-The equivalent Make targets are `all`, `core`, `gui`, `tests`, and `clean`. Binaries are written to `build/`. Core and tests link `-lpsapi`; GUI links `-lgdi32 -luser32 -lcomctl32 -lpsapi` plus the Winsock/math libraries used by the shared core.
+The equivalent Make targets are `all`, `core`, `gui`, `tests`, and `clean`. `build.bat` prefers `make` when available and otherwise compiles the selected target directly with `gcc`. Binaries are written to `build/`. Core and tests link `-lpsapi`; GUI links `-lgdi32 -luser32 -lcomctl32 -lpsapi` plus the Winsock/math libraries used by the shared core.
 
 ## Run
 
@@ -66,6 +66,6 @@ Shutdown posts `WM_CLOSE` to the child's windows and sends `CTRL_BREAK_EVENT`, w
 
 ## Tests and verification
 
-`build.bat tests` builds and runs unit coverage for backoff, configuration, and resource metrics, then starts a dummy child under the watchdog and queries its named-pipe status. This checkout's current environment does not have GCC, Clang, MSVC, or GNU Make available, so the suite is defined but could not be compiled or executed here.
+`build.bat tests` builds and runs unit coverage for backoff, configuration, and resource metrics, then starts a dummy child under the watchdog and queries its named-pipe status.
 
 See [the one-page summary](docs/ONE_PAGE_SUMMARY.md), [printable HTML summary](docs/ONE_PAGE_SUMMARY.html), and [viva study guide](docs/VIVA_STUDY_GUIDE.md) for design and API details.

@@ -84,7 +84,7 @@ For memory, the monitor keeps eight working-set observations and their monotonic
 
 ## Build and verification status
 
-Use `build.bat all` or `mingw32-make all`; `build.bat core`, `gui`, `tests`, and `clean` select individual targets. Tests are intended to run through `build.bat tests`. In the inspected environment, GCC, Clang, MSVC, `mingw32-make`, and `make` were not available, so compile warnings and runtime suite results could not be verified there.
+Use `build.bat all` or `make all`; `build.bat core`, `gui`, `tests`, and `clean` select individual targets. The batch wrapper uses `make` if available, otherwise compiles the target directly with `gcc`. Tests run through `build.bat tests` or `make tests`.
 
 ## 15 viva questions and answers
 
@@ -102,4 +102,4 @@ Use `build.bat all` or `mingw32-make all`; `build.bat core`, `gui`, `tests`, and
 12. **What is the role of the named pipe?** It lets the GUI request a status structure or send STOP/RESTART without sharing process memory.
 13. **Why use overlapped pipe I/O?** It bounds connection/read/write waits and lets the supervisor continue its control loop rather than blocking indefinitely.
 14. **How does config parsing fail safely?** It starts from defaults, trims whitespace, ignores comments and malformed values, bounds numeric settings, and rejects oversized lines.
-15. **What does the test suite establish, and what remains unknown?** It is designed to cover unit algorithms/configuration and a process/pipe integration path; actual results remain unknown until built and run with a Windows MinGW toolchain.
+15. **What does the test suite establish, and what remains unknown?** It covers unit algorithms/configuration and a process/pipe integration path; runtime results require executing the suite on Windows with the MinGW toolchain.
