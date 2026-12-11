@@ -86,6 +86,30 @@ For memory, the monitor keeps eight working-set observations and their monotonic
 
 Use `build.bat all` or `make all`; `build.bat core`, `gui`, `tests`, and `clean` select individual targets. The batch wrapper uses `make` if available, otherwise compiles the target directly with `gcc`. Tests run through `build.bat tests` or `make tests`.
 
+## GUI user manual and live demo
+
+### Inputs and buttons
+
+- **Command:** target executable path. **Browse...** opens an `.exe` picker.
+- **Arguments:** command-line arguments passed to the target.
+- **Max Retries:** maximum supervisor launch/restart attempts.
+- **Delay (ms):** initial retry delay; later retries use capped decorrelated jitter.
+- **Start:** creates a hidden watchdog supervisor inside the GUI's kill-on-close Job Object.
+- **Stop:** sends the supervisor a graceful STOP request; the watchdog shuts down its child.
+- **Restart:** requests a child restart while keeping the supervisor alive.
+- **[!] Crash Demo:** launches `cmd.exe /c exit 1` repeatedly to show retry behavior.
+- **[OK] Clean Exit:** launches `cmd.exe /c exit 0` to demonstrate the no-restart normal-exit path.
+- **[CB] Breaker Demo:** launches a repeatedly failing command with short retry delays.
+- **[?] Help:** displays built-in usage and telemetry descriptions.
+- **[X] Clear Logs:** truncates the supervisor's active log file through the named-pipe control protocol and clears the GUI log list.
+- Closing the dashboard closes its Job Object. Windows then terminates all assigned supervisors and their descendants, avoiding orphaned processes.
+
+### Telemetry and walkthrough
+
+The supervisor card reports STANDBY/RUNNING/STOPPED/CRASHED. The breaker badge is green for CLOSED, amber for HALF_OPEN (one probe after cooldown), and red for OPEN (retries paused). CPU reports the current percentage, EWMA `0.3 × current + 0.7 × prior`, and rolling Z-score; Z > 2.5 is a red spike alert. RAM reports working-set MB and the rolling memory slope. Static CPU/RAM threshold violations, CPU spikes, and sustained RAM growth appear in the red anomaly line. The log list updates only when its IPC tail changes and scrolls to the newest entry.
+
+To demonstrate: use **[OK] Clean Exit** and observe STOPPED with a zero exit; run **[!] Crash Demo** and observe restart increments; try **[CB] Breaker Demo** to trigger recovery-state changes; use **Browse...** and **Start** to monitor a real long-running executable; check CPU/RAM metrics, use **[X] Clear Logs**, then **Stop**. Closing the GUI demonstrates kill-on-job-close cleanup.
+
 ## 15 viva questions and answers
 
 1. **Why separate `process.c` from `watchdog.c`?** Process creation, waiting, handle ownership, and termination form a lifecycle API; the watchdog can focus on policy and recovery.
