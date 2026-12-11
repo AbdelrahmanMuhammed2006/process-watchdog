@@ -1,21 +1,20 @@
-# Process Watchdog — One-Page Summary
+# Win32 Process Watchdog & Autonomous Resource Monitor
 
-**Purpose.** Supervise a Windows child process, restart it after failures, expose status/control over a named pipe, and surface resource anomalies in a Win32 dashboard.
+**System Programming** · **Repository:** `https://github.com/AbdelrahmanMuhammed2006/process-watchdog` · **12 December 2026**
 
-**Architecture.** `main.c` loads CLI/configuration values and initializes `watchdog.c`. The watchdog owns `process.c`, `backoff.c`, `resource_monitor.c`, `health.c`, `logger.c`, and the `pipe_server.c` endpoint. The GUI is a separate process that reads `WatchdogStatus` and sends STOP/RESTART messages over `\\.\pipe\WatchdogControlPipe`.
+**Team:** ____________________  **Student ID(s):** ____________________
+| Contributor | Student ID | Contribution |
+|---|---|---|
+| [Verified team member] | [ID] | [Contribution] |
 
-**Process lifecycle and sandbox.** `CreateProcessA` starts a suspended child which is assigned to a Win32 Job Object before it resumes. `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` cleans up the process tree; optional `JOB_OBJECT_LIMIT_PROCESS_MEMORY` (using `max_memory_mb`) and `JOB_OBJECT_LIMIT_ACTIVE_PROCESS` limits bound memory and process fan-out. Peak job memory is captured before closing the job. Shutdown posts `WM_CLOSE`, emits `CTRL_BREAK_EVENT`, waits 1.5 seconds, then falls back to `TerminateProcess`.
+**Goal and architecture.** A native C supervisor launches a child, observes exit/resources, retries failures, and sends status to a separate Win32 dashboard using `\\.\pipe\WatchdogControlPipe`. `main/config` → `watchdog` → `process`, `backoff`, `resource_monitor`, `health`, `logger`, `pipe_server` → GUI.
 
-**Recovery algorithms.**
+**Process safety.** `CreateProcessA` starts the child suspended; the supervisor assigns it to a Job Object and applies `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` before resume. Optional `JOB_OBJECT_LIMIT_PROCESS_MEMORY` and `JOB_OBJECT_LIMIT_ACTIVE_PROCESS` bounds are configurable. Shutdown requests `WM_CLOSE`/`CTRL_BREAK_EVENT`, waits 1.5 s, then falls back to termination.
 
-- **Decorrelated jitter:** sample each retry delay uniformly from `[base, min(max, 3 × previous)]`; cap prevents unbounded waits and jitter avoids synchronized restart storms.
-- **Circuit breaker:** CLOSED permits normal retries; five consecutive failures transition to OPEN for five seconds; after cooldown one HALF_OPEN probe is allowed. A 30-second stable run resets the breaker and delay history.
-- **CPU:** compute process CPU percentage against `GetTickCount64` monotonic elapsed time. EWMA uses `0.3 × sample + 0.7 × prior EWMA`. A rolling Z-score uses up to eight prior samples and flags `Z > 2.5` after at least four baseline observations.
-- **Memory:** an eight-sample linear regression flags monotonic working-set growth of at least `1 MB/min` after five observations. Configured CPU and RAM thresholds are separate anomaly bits.
-- **Exit diagnosis:** logged exit codes decode `0` as `CLEAN_EXIT`, `1` as `APP_CRASH`, `0xC0000005` as `ACCESS_VIOLATION`, and `0xC00000FD` as `STACK_OVERFLOW`.
+**Four resilience/resource bonuses.** (1) Decorrelated jitter samples delay from `[base, min(cap, 3 × previous)]`. (2) CLOSED/OPEN/HALF_OPEN breaker pauses after five failures for five seconds and permits one recovery probe. (3) CPU EWMA `Eₜ = 0.3Xₜ + 0.7Eₜ₋₁`, rolling Z-score `z=(X−μ)/σ` with `z>2.5`, and monotonic working-set slope `≥1 MB/min` after five observations. (4) Job Object containment, peak job memory, and exact exit labels: `0 CLEAN_EXIT`, `1 APP_CRASH`, `0xC0000005 ACCESS_VIOLATION`, `0xC00000FD STACK_OVERFLOW`.
 
-**Dashboard and demos.** The GUI docks at the work-area origin and keeps five numbered live demos: **[1] Crash Loop**, **[2] Clean Exit**, **[3] Circuit Breaker**, **[4] Memory Leak**, **[5] Window App**. It plots 60-sample CPU/EWMA and RAM sparklines with GDI, shows MTTR/peak job memory, decodes exit codes, and exports `watchdog_report.txt`.
+**GUI and demos.** The GUI plots 60-sample CPU/EWMA/RAM histories, shows restart count, MTTR, breaker state, anomalies, and logs. `[1]` Crash Loop · `[2]` Clean Exit · `[3]` Circuit Breaker · `[4]` Memory Leak · `[5]` Window App. `[S]` exports a report; `[X]` clears logs.
 
-**Win32 surface.** Process and Job Object APIs (`CreateProcessA`, `CreateJobObjectA`, `SetInformationJobObject`, `AssignProcessToJobObject`, `QueryInformationJobObject`, wait/exit-code APIs, `TerminateProcess`), named-pipe overlapped I/O, PSAPI process telemetry, console/window shutdown, Winsock health checks, and GDI/User32 dashboard calls.
+**Verification.** `make clean && make all && make tests`; `verify_setup.bat` checks GCC, builds and runs tests. Four suites: backoff, config, resource monitor, integration. These are functional tests, not performance benchmarks; no controlled benchmark measurements are claimed.
 
-**Build and verification.** `build.bat` / Make targets: `all`, `core`, `gui`, `tests`, `clean`. The batch wrapper prefers GNU Make and falls back to direct GCC builds. Binaries go to `build/`; core/tests link PSAPI. Tests cover delay/jitter/cap/reset/breaker transitions, config trimming/comments/malformed values/defaults/clamps, synthetic EWMA/Z-score/memory slope/thresholds, and watchdog restart plus pipe status.
+**Team identities above are placeholders; replace only with verified roster information.**

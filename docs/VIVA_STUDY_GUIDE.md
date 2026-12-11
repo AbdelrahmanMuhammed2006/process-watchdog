@@ -1,4 +1,7 @@
-# Process Watchdog Viva Study Guide
+# Win32 Process Watchdog & Autonomous Resource Monitor — Viva Study Guide
+
+**Course:** System Programming · **Repository:** https://github.com/AbdelrahmanMuhammed2006/process-watchdog · **Team/IDs:** fill only from verified course roster.
+
 
 ## Source and test files
 
@@ -33,6 +36,40 @@
 | `tests/test_resource_monitor.c` | Exercises EWMA, CPU Z-score, static thresholds, and monotonic memory slope using synthetic samples. |
 | `tests/test_integration.c` | Starts the watchdog with the dummy executable, validates pipe replay, Job Object peak memory, crash decoding, and clean-exit restart policy. |
 | `tests/dummy_target.c` | Deterministic exit/sleep child, docked visible app with crash button, and gradual memory leak target. |
+
+### Current line-level source landmarks
+
+| File | Line | Anchor / reading focus |
+|---|---:|---|
+| `src/main.c` | L17 | CLI entry / init-run-cleanup |
+| `src/config.c` | L9 | trimming; config_load validates bounded values |
+| `src/config.h` | L4 | WatchdogConfig shared settings |
+| `src/process.c` | L66 | suspended child and Job Object assignment |
+| `src/process.h` | L7 | ManagedProcess handle ownership |
+| `src/backoff.c` | L31 | decorrelated jitter |
+| `src/backoff.h` | L7 | breaker states / BackoffState |
+| `src/resource_monitor.c` | L110 | PSAPI and CPU sampling |
+| `src/resource_monitor.h` | L13 | sample window and metrics types |
+| `src/watchdog.c` | L247 | supervisor state machine |
+| `src/watchdog.h` | L12 | aggregated Watchdog state |
+| `src/health.c` | L9 | nonblocking TCP check |
+| `src/health.h` | L4 | health-check interface |
+| `src/logger.c` | L56 | serialized file and replay logging |
+| `src/logger.h` | L6 | log levels / logger API |
+| `src/pipe_server.c` | L49 | pipe status replay snapshot |
+| `src/pipe_server.h` | L12 | WatchdogStatus contract |
+| `src/gui/gui_main.c` | L6 | GUI entry and message loop |
+| `src/gui/gui_window.c` | L682 | WM_COMMAND / WM_TIMER / WM_PAINT |
+| `src/gui/gui_window.h` | L8 | control identifiers |
+| `src/gui/gui_pipe.c` | L54 | pipe status client |
+| `src/gui/gui_pipe.h` | L9 | GUI IPC declarations |
+| `tests/test.h` | L6 | test assertion macro |
+| `tests/test_runner.c` | L3 | test suite dispatcher |
+| `tests/test_backoff.c` | L4 | retry and breaker tests |
+| `tests/test_config.c` | L7 | configuration parser tests |
+| `tests/test_integration.c` | L35 | process and pipe integration |
+| `tests/test_resource_monitor.c` | L4 | synthetic resource tests |
+| `tests/dummy_target.c` | L132 | reproducible child and GUI demo |
 
 ## Algorithms and invariants
 
@@ -111,7 +148,7 @@ Use `build.bat all` or `make all`; `build.bat core`, `gui`, `tests`, and `clean`
 - **[4] Memory Leak:** allocates 1 MB per second so the working-set slope can raise MEMORY LEAK.
 - **[5] Window App:** creates a 360x260 dark window docked to the dashboard with PID, uptime, and Simulate Crash; Always Restart is enabled.
 - **[?] Help:** displays built-in usage and telemetry descriptions.
-- **[X] Clear Logs:** truncates the supervisor's active log file through the named-pipe control protocol and clears the GUI log list.
+- **[X] Clear Logs:** clears the local log view and replay snapshot in every state. It sends a pipe clear request only while the supervisor is running; FINISHED/STOPPED history does not replay until a new session starts.
 - **[S] Save Report:** exports current telemetry and visible logs to `watchdog_report.txt` beside the GUI.
 - **Always Restart (even Exit 0):** opts into restarting a child that exits successfully; **[5] Window App** demonstrates this by relaunching the window after it is closed.
 - Closing the dashboard closes the tracked supervisor Job Object; the watchdog's child Job Object cleans its process tree without affecting unrelated processes.
@@ -122,20 +159,169 @@ The supervisor card reports STANDBY/RUNNING/STOPPED/FINISHED; the child card sho
 
 To demonstrate, run **[1]** to observe APP_CRASH and retries, **[2]** to see a clean stop, **[3]** to watch the breaker open, **[4]** to see the memory anomaly, and **[5]** to close/reopen the docked app. Export with **[S]**, clear with **[X]**, then stop the supervisor or close the dashboard to verify process-tree cleanup.
 
-## 15 viva questions and answers
+## 55 model viva questions and answers
 
-1. **Why separate `process.c` from `watchdog.c`?** Process creation, waiting, handle ownership, and termination form a lifecycle API; the watchdog can focus on policy and recovery.
-2. **Why pass a mutable command-line buffer to `CreateProcessA`?** Windows may modify the command-line buffer. The implementation builds a bounded mutable array and quotes the executable so paths with spaces are parsed correctly.
-3. **Why use a new process group?** It provides a process-group identifier for a targeted `CTRL_BREAK_EVENT` during graceful console shutdown.
-4. **Why is `TerminateProcess` a fallback?** It immediately ends a process without normal cleanup, so the supervisor first gives windows/console handlers time to exit.
-5. **How does decorrelated jitter differ from deterministic exponential backoff?** Each delay is randomized relative to the prior delay, reducing synchronized retries while respecting a configured cap.
-6. **What does each circuit-breaker state mean?** CLOSED allows launch attempts, OPEN rejects them until cooldown, and HALF_OPEN permits only one recovery probe.
-7. **When does the breaker reset?** A 30-second stable child run is treated as recovery and clears failure count and backoff history.
-8. **What is the EWMA equation used here?** `Eₜ = 0.3Xₜ + 0.7Eₜ₋₁`; recent CPU samples receive more weight while prior history remains influential.
-9. **How is a CPU Z-score calculated?** Subtract the rolling baseline mean from the current sample and divide by baseline standard deviation; flag values above 2.5 after four baseline points.
-10. **How is memory growth distinguished from a high working set?** A static threshold flags size; leak suspicion requires five monotonic samples and a least-squares slope of at least 1 MB/min.
-11. **Why use `GetTickCount64` rather than local time for elapsed intervals?** It is monotonic and does not jump when wall-clock time is adjusted.
-12. **What is the role of the named pipe?** It lets the GUI request a status structure or send STOP/RESTART without sharing process memory.
-13. **Why use overlapped pipe I/O?** It bounds connection/read/write waits and lets the supervisor continue its control loop rather than blocking indefinitely.
-14. **How does config parsing fail safely?** It starts from defaults, trims whitespace, ignores comments and malformed values, bounds numeric settings, and rejects oversized lines.
-15. **What does the test suite establish, and what remains unknown?** It covers unit algorithms/configuration and a process/pipe integration path; runtime results require executing the suite on Windows with the MinGW toolchain.
+1. **What problem does the watchdog solve?**
+   It observes a configured Windows child and applies bounded retry policy after failure, with status and logs for diagnosis.
+
+2. **Why separate watchdog policy from process lifecycle?**
+   `watchdog.c` decides when to restart; `process.c` owns creation, waiting, handles and termination.
+
+3. **What is a Windows HANDLE?**
+   An opaque process-local reference to a kernel object; it must be closed by its owner and is not a PID.
+
+4. **Why is the command line mutable?**
+   `CreateProcessA` can modify the supplied command-line buffer; the implementation builds a writable bounded array.
+
+5. **Why quote the executable path?**
+   Spaces in a path would otherwise confuse command-line tokenization.
+
+6. **Why start the child suspended?**
+   To configure and assign its Job Object before any target code runs.
+
+7. **What does KILL_ON_JOB_CLOSE do?**
+   Closing the job handle terminates associated processes; this couples cleanup to job-handle ownership.
+
+8. **Is a Job Object a full security sandbox?**
+   No. It groups/limits process behavior but is not equivalent to a restricted token or AppContainer.
+
+9. **What does the process-memory limit do?**
+   It asks the Job Object to enforce a configured memory ceiling; exceeding it can terminate a target.
+
+10. **What is the active-process limit for?**
+   It bounds the number of job processes and can block child-process creation.
+
+11. **What happens on graceful shutdown?**
+   The code posts `WM_CLOSE`, sends `CTRL_BREAK_EVENT`, waits, then falls back to termination.
+
+12. **Why is forced termination a fallback?**
+   It does not permit normal cleanup, so the implementation gives cooperative shutdown time first.
+
+13. **What is decorrelated jitter?**
+   A randomized retry delay drawn relative to the prior delay, reducing synchronized retry patterns.
+
+14. **What are the jitter bounds?**
+   `[base, min(cap, 3 × previous)]`, inclusive in this implementation.
+
+15. **Why cap retry delay?**
+   To prevent unbounded time before the next retry.
+
+16. **What does CLOSED mean?**
+   Normal launch/retry decisions are allowed while failures are counted.
+
+17. **What does OPEN mean?**
+   Launch attempts pause until the configured monotonic cooldown elapses.
+
+18. **What does HALF_OPEN mean?**
+   One probe is allowed to test recovery; a failure reopens the circuit.
+
+19. **How does the breaker recover?**
+   A successful probe or stable run closes and resets relevant failure/backoff state.
+
+20. **Why use monotonic elapsed time?**
+   Wall clock adjustments do not make cooldowns or duration calculations jump backward/forward.
+
+21. **What is a named pipe?**
+   A Windows IPC endpoint; this local named pipe carries commands and status between separate processes.
+
+22. **Why overlapped I/O?**
+   It allows bounded waits/cancellation rather than indefinitely blocking the supervisor control loop.
+
+23. **What does message mode provide?**
+   It preserves message boundaries for pipe reads instead of treating all data as an undifferentiated byte stream.
+
+24. **What is in WatchdogStatus?**
+   Child identity/state, restart/exit data, resource metrics, breaker state, MTTR/peak memory and replayed logs.
+
+25. **Why share a C struct over the pipe?**
+   The bundled same-build GUI and watchdog use a simple fixed layout; it requires matching definitions and has no general version negotiation.
+
+26. **What is PSAPI used for?**
+   `GetProcessMemoryInfo` reads working-set counters.
+
+27. **How is CPU percentage calculated?**
+   Delta of child kernel+user CPU time divided by monotonic wall-time delta, times 100.
+
+28. **Why can first CPU reading be zero?**
+   There is no prior sample to calculate a delta.
+
+29. **What is EWMA?**
+   A weighted average that gives current CPU 0.3 weight and prior EWMA 0.7.
+
+30. **Why smooth CPU?**
+   To reduce short-term noise while retaining sensitivity to changing load.
+
+31. **What does a Z-score mean?**
+   How many baseline standard deviations the current sample is from the baseline mean.
+
+32. **What Z threshold is used?**
+   Strictly greater than 2.5 after enough prior samples (four baseline samples).
+
+33. **What happens if baseline variance is near zero?**
+   The implementation flags a strictly higher sample with a sentinel high score rather than divide by near zero.
+
+34. **Is a Z alert a diagnosis?**
+   No. It is a statistical anomaly indicator, separate from root-cause analysis.
+
+35. **What memory metric is sampled?**
+   Working set, not private bytes or language-level heap allocation.
+
+36. **How is memory growth flagged?**
+   After at least five monotonic observations, an eight-sample-window least-squares slope of at least 1 MB/min sets a flag.
+
+37. **Why require monotonic growth?**
+   It avoids labeling a fluctuating series as the specific sustained-growth anomaly used here.
+
+38. **Does anomaly telemetry kill the child?**
+   No. The monitor reports flags; it does not automatically terminate on these statistical signals.
+
+39. **What is MTTR in this build?**
+   `child_mttr_ms` is the recorded monotonic elapsed time from child start to observed exit; interpret its implementation meaning precisely.
+
+40. **Which exit values receive labels?**
+   0, 1, 0xC0000005 and 0xC00000FD map to CLEAN_EXIT, APP_CRASH, ACCESS_VIOLATION and STACK_OVERFLOW.
+
+41. **Is that a complete NTSTATUS decoder?**
+   No, it is a four-value explicit label table; other values remain hexadecimal.
+
+42. **What does `health.c` test?**
+   Bounded TCP reachability via nonblocking connect/select and final socket error check.
+
+43. **Does a successful TCP check prove the app is healthy?**
+   No; it only verifies a network connection, not business-level behavior.
+
+44. **Why initialize and clean Winsock?**
+   Winsock APIs require startup and the implementation cleans up each check's socket/runtime resources.
+
+45. **What keeps logger writes serialized?**
+   A Windows critical section guards file and replay-buffer access.
+
+46. **How many replay lines are retained?**
+   Up to 100, represented by the ring buffer in `pipe_server.c`.
+
+47. **How does the GUI refresh?**
+   A Win32 timer requests pipe status, synchronizes new log sequences, and invalidates when state changes.
+
+48. **Why double-buffer painting?**
+   Render to a memory DC/bitmap then blit once to reduce visible erase/flicker.
+
+49. **Which library draws sparklines?**
+   GDI, with `MoveToEx` and `LineTo`, using fixed-size telemetry history in the GUI.
+
+50. **What is the role of `WM_COMMAND`?**
+   It dispatches control notifications by `IDC_*` identifier to action handlers.
+
+51. **What does `[4] Memory Leak` actually do?**
+   The dummy target allocates and touches 1 MB blocks over time; the monitor can show increasing working set.
+
+52. **What does `[5] Window App` demonstrate?**
+   A visible child window docked beside the dashboard; closing/crashing it exercises restart-on-clean-exit configuration and failure handling.
+
+53. **What does integration testing cover?**
+   Built processes, pipe status and log history, job telemetry, decoded failures and restart paths on Windows.
+
+54. **What is not established by passing tests?**
+   Performance, production safety, every Windows environment, GUI scaling, or that statistical alerts are correct for every workload.
+
+55. **What would you improve next?**
+   Pipe ACLs/versioning, application-level health probes, GUI automation, controlled benchmarks and richer structured logs.

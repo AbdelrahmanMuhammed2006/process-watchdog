@@ -4,3 +4,5 @@
 *.log
 build/
 .vscode/
+watchdog_report.txt
+*.zip
