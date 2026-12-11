@@ -82,9 +82,9 @@ Shutdown posts `WM_CLOSE` to the child's windows and sends `CTRL_BREAK_EVENT`, w
 
 ## Submission and study materials
 
+- **[Executive one-page summary (PDF)](docs/ONE_PAGE_SUMMARY.pdf)** — printable A4 brief with an inline, verified repository QR code. [HTML source](docs/ONE_PAGE_SUMMARY.html) · [Markdown source](docs/ONE_PAGE_SUMMARY.md).
 - **[Complete academic reference — PDF](docs/Process_Watchdog_Complete_Reference.pdf)** — nine parts covering architecture, API contracts, operating modes, evidence, and every checked-in C/header source line with a line-by-line explanation. [Offline HTML source](docs/Process_Watchdog_Complete_Reference.html).
 - [Project report (Markdown)](docs/PROJECT_REPORT.md) and [offline printable report](docs/PROJECT_REPORT.html)
-- [One-page summary (Markdown)](docs/ONE_PAGE_SUMMARY.md) and [offline print edition](docs/ONE_PAGE_SUMMARY.html)
 - [Viva study guide](docs/VIVA_STUDY_GUIDE.md)
 - [Interactive desktop team guide](docs/TEAM_MASTER_GUIDE.html), [Android edition](docs/TEAM_MASTER_GUIDE_ANDROID.html), and [iPhone edition](docs/TEAM_MASTER_GUIDE_IPHONE.html)
 - [Foldable pocket cheatsheet](docs/POCKET_CHEATSHEET.html)

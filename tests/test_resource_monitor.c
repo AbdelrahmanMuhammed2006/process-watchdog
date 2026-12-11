@@ -6,6 +6,13 @@ int test_resource_monitor(void) {
     ResourceMetrics metrics;
     unsigned int i;
     resource_monitor_init(&monitor);
+    for (i = 0; i < 4; i++)
+        resource_monitor_observe(&monitor, 10.0 + 2.0 * i, 10.0,
+                                 (ULONGLONG)i * 1000, 90, 512, &metrics);
+    resource_monitor_observe(&monitor, 30.0, 10.0, 4000, 90, 512, &metrics);
+    TEST_ASSERT(metrics.cpu_zscore > 7.60 && metrics.cpu_zscore < 7.61);
+    TEST_ASSERT(metrics.anomaly_flags & RESOURCE_ANOMALY_CPU_ZSCORE);
+    resource_monitor_init(&monitor);
     for (i = 0; i < 5; i++)
         resource_monitor_observe(&monitor, 10.0, 10.0 + i,
                                  (ULONGLONG)i * 60000, 90, 512, &metrics);

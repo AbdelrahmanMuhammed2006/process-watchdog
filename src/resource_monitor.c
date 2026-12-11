@@ -20,21 +20,21 @@ void resource_monitor_init(ResourceMonitor *monitor) {
 
 static void calculate_cpu_zscore(const ResourceMonitor *monitor, double value,
                                  ResourceMetrics *metrics) {
-    double mean = 0.0, variance = 0.0;
+    double mean = 0.0, sum_squared_deltas = 0.0;
     unsigned int i, count = monitor->cpu_count;
     if (count < 4) return;
-    for (i = 0; i < count; i++) mean += monitor->cpu_samples[i];
-    mean /= count;
     for (i = 0; i < count; i++) {
         double delta = monitor->cpu_samples[i] - mean;
-        variance += delta * delta;
+        mean += delta / (i + 1);
+        sum_squared_deltas += delta * (monitor->cpu_samples[i] - mean);
     }
-    variance /= count;
-    if (variance <= 1e-12) {
-        metrics->cpu_zscore = value > mean ? 100.0 : 0.0;
-    } else {
-        double standard_deviation = variance > 0.0 ? variance : 0.0;
-        metrics->cpu_zscore = (value - mean) / sqrt(standard_deviation);
+    {
+        double variance = sum_squared_deltas / count;
+        if (variance <= 1e-12) {
+            metrics->cpu_zscore = value > mean ? 100.0 : 0.0;
+        } else {
+            metrics->cpu_zscore = (value - mean) / sqrt(variance);
+        }
     }
     if (metrics->cpu_zscore > 2.5) metrics->anomaly_flags |= RESOURCE_ANOMALY_CPU_ZSCORE;
 }
