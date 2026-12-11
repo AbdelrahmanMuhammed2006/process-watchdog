@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Process Watchdog — One-Page Summary</title>
+  <style>
+    @page { size: A4; margin: 10mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #172033; font: 10pt/1.35 "Segoe UI", Arial, sans-serif; }
+    main { max-width: 190mm; margin: auto; }
+    h1 { margin: 0 0 2mm; color: #075985; font-size: 21pt; }
+    h2 { margin: 3mm 0 1mm; color: #0e7490; font-size: 12pt; }
+    p { margin: 1mm 0 2mm; }
+    ul { margin: 1mm 0 2mm; padding-left: 5mm; }
+    li { margin: 0 0 1mm; }
+    .lede { color: #475569; font-size: 11pt; }
+    .box { border: 1px solid #cbd5e1; border-radius: 2mm; padding: 3mm; background: #f8fafc; }
+    code { color: #0f172a; font-family: Consolas, monospace; font-size: 9pt; }
+    footer { margin-top: 3mm; border-top: 1px solid #cbd5e1; padding-top: 2mm; color: #475569; font-size: 9pt; }
+    @media print { main { max-width: none; } }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Process Watchdog</h1>
+  <p class="lede">A Windows supervisor that restarts failed child processes, detects resource anomalies, and publishes control/status telemetry to a native dashboard.</p>
+
+  <section class="box">
+    <h2>Architecture</h2>
+    <p><code>main.c</code> loads CLI or configuration values and starts <code>watchdog.c</code>. The watchdog coordinates <code>process.c</code>, <code>backoff.c</code>, <code>resource_monitor.c</code>, <code>health.c</code>, <code>logger.c</code>, and <code>pipe_server.c</code>. The separate GUI uses <code>\\.\pipe\WatchdogControlPipe</code> for status and STOP/RESTART commands.</p>
+    <h2>Process lifecycle</h2>
+    <p><code>CreateProcessA</code> starts a process group. Shutdown posts <code>WM_CLOSE</code>, sends <code>CTRL_BREAK_EVENT</code>, waits 1.5 seconds, then falls back to <code>TerminateProcess</code>. Handles are closed after exit.</p>
+  </section>
+
+  <h2>Resilience algorithms</h2>
+  <ul>
+    <li><b>Decorrelated jitter:</b> retry delay is sampled from <code>[base, min(max, 3 × previous)]</code>; the configured cap bounds recovery time.</li>
+    <li><b>Circuit breaker:</b> CLOSED allows retries; five consecutive failures open the breaker for five seconds; one HALF_OPEN probe follows cooldown. Thirty seconds of stability reset failure and delay history.</li>
+    <li><b>CPU:</b> process CPU time is divided by monotonic wall time. EWMA is <code>0.3 × current + 0.7 × prior</code>. A rolling Z-score over up to eight prior samples flags <code>Z &gt; 2.5</code> with at least four baseline samples.</li>
+    <li><b>Memory:</b> an eight-sample linear-regression slope flags monotonic working-set growth at or above <code>1 MB/min</code> after five observations. Static CPU/RAM thresholds are independent flags.</li>
+  </ul>
+
+  <h2>Win32 and verification</h2>
+  <p>Uses process creation/wait/termination, overlapped named-pipe I/O, PSAPI process-memory counters, process times, console/window shutdown, Winsock health checks, and GDI/User32 painting. <code>build.bat</code> exposes <code>all</code>, <code>core</code>, <code>gui</code>, <code>tests</code>, and <code>clean</code>; binaries are placed in <code>build/</code>.</p>
+  <p>The suites cover backoff, configuration parsing/clamps, synthetic resource metrics, and a dummy-process restart/status-pipe integration flow. GCC/Clang/MSVC and GNU Make were absent in the inspected environment, so compilation and runtime tests remain unverified.</p>
+  <footer>Windows-only C project · Source: src/ · Tests: tests/ · Build: MinGW-w64 + GNU Make</footer>
+</main>
+</body>
+</html>
