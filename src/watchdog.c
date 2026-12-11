@@ -45,9 +45,9 @@ static void update_status(Watchdog *wd, DWORD exit_code) {
     wd->status.breaker_state = wd->backoff.breaker_state;
     GetLocalTime(&time);
     _snprintf(wd->status.last_restart_time, sizeof(wd->status.last_restart_time),
-              "%04u-%02u-%02u %02u:%02u:%02u",
-              time.wYear, time.wMonth, time.wDay,
-              time.wHour, time.wMinute, time.wSecond);
+              "%04d-%02d-%02d %02d:%02d:%02d",
+              (int)time.wYear, (int)time.wMonth, (int)time.wDay,
+              (int)time.wHour, (int)time.wMinute, (int)time.wSecond);
     file = fopen(wd->config.log_file, "rb");
     if (!file) {
         wd->status.log_tail[0] = '\0';
