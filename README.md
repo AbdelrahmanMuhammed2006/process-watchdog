@@ -82,6 +82,7 @@ Shutdown posts `WM_CLOSE` to the child's windows and sends `CTRL_BREAK_EVENT`, w
 
 ## Submission and study materials
 
+- **[Complete academic reference — PDF](docs/Process_Watchdog_Complete_Reference.pdf)** — nine parts covering architecture, API contracts, operating modes, evidence, and every checked-in C/header source line with a line-by-line explanation. [Offline HTML source](docs/Process_Watchdog_Complete_Reference.html).
 - [Project report (Markdown)](docs/PROJECT_REPORT.md) and [offline printable report](docs/PROJECT_REPORT.html)
 - [One-page summary (Markdown)](docs/ONE_PAGE_SUMMARY.md) and [offline print edition](docs/ONE_PAGE_SUMMARY.html)
 - [Viva study guide](docs/VIVA_STUDY_GUIDE.md)
