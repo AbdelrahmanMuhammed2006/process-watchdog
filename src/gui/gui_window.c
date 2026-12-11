@@ -22,7 +22,6 @@ static HBRUSH g_hBrushBg = NULL;
 static HBRUSH g_hBrushCard = NULL;
 static HBRUSH g_hBrushInput = NULL;
 static HBRUSH g_hBrushTerm = NULL;
-static HBRUSH g_hBrushBorder = NULL;
 
 static HWND g_hEditCmd = NULL;
 static HWND g_hEditArgs = NULL;
@@ -73,16 +72,31 @@ static void format_anomalies(char *text, size_t capacity, unsigned int flags) {
 
 static void start_watchdog_process(const char *cmd, const char *args, int max_restarts, int delay_ms) {
     char exe_dir[MAX_PATH];
-    GetModuleFileNameA(NULL, exe_dir, sizeof(exe_dir));
-    char *last_slash = strrchr(exe_dir, '\\');
-    if (last_slash) {
-        *last_slash = '\0';
+    DWORD path_length = GetModuleFileNameA(NULL, exe_dir, sizeof(exe_dir));
+    int command_length;
+    if (!path_length || path_length >= sizeof(exe_dir)) {
+        MessageBoxA(g_hMainWnd, "Unable to locate the GUI executable directory.",
+                    "Process Error", MB_OK | MB_ICONERROR);
+        return;
     }
+    exe_dir[path_length] = '\0';
+    char *last_slash = strrchr(exe_dir, '\\');
+    if (!last_slash) {
+        MessageBoxA(g_hMainWnd, "Unable to resolve the watchdog executable path.",
+                    "Process Error", MB_OK | MB_ICONERROR);
+        return;
+    }
+    *last_slash = '\0';
 
     char cmdline[2048];
-    _snprintf(cmdline, sizeof(cmdline),
-              "\"%s\\watchdog.exe\" --command \"%s\" --args \"%s\" --max-restarts %d --delay %d",
-              exe_dir, cmd, args, max_restarts, delay_ms);
+    command_length = _snprintf(cmdline, sizeof(cmdline),
+                               "\"%s\\watchdog.exe\" --command \"%s\" --args \"%s\" --max-restarts %d --delay %d",
+                               exe_dir, cmd, args, max_restarts, delay_ms);
+    if (command_length < 0 || (size_t)command_length >= sizeof(cmdline)) {
+        MessageBoxA(g_hMainWnd, "The watchdog launch command is too long.",
+                    "Process Error", MB_OK | MB_ICONERROR);
+        return;
+    }
 
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
@@ -218,6 +232,9 @@ static void update_telemetry(void) {
 
 static void paint_custom_ui(HWND hwnd, HDC hdc) {
     RECT rcClient;
+    HGDIOBJ old_font = GetCurrentObject(hdc, OBJ_FONT);
+    HGDIOBJ old_brush = GetCurrentObject(hdc, OBJ_BRUSH);
+    HGDIOBJ old_pen = GetCurrentObject(hdc, OBJ_PEN);
     GetClientRect(hwnd, &rcClient);
 
     FillRect(hdc, &rcClient, g_hBrushBg);
@@ -364,7 +381,10 @@ static void paint_custom_ui(HWND hwnd, HDC hdc) {
     SetTextColor(hdc, RGB(56, 189, 248));
     TextOutA(hdc, 24, 366, "LIVE SUPERVISOR LOG STREAM (NAMED PIPE IPC)", 43);
 
-    DeleteObject(hPenBorder);
+    SelectObject(hdc, old_font);
+    SelectObject(hdc, old_brush);
+    SelectObject(hdc, old_pen);
+    if (hPenBorder) DeleteObject(hPenBorder);
 }
 
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -394,7 +414,6 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             g_hBrushCard = CreateSolidBrush(RGB(31, 41, 55));
             g_hBrushInput = CreateSolidBrush(RGB(15, 23, 42));
             g_hBrushTerm = CreateSolidBrush(RGB(10, 15, 29));
-            g_hBrushBorder = CreateSolidBrush(RGB(51, 65, 85));
 
             g_hEditCmd = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "cmd.exe",
                                          WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
@@ -448,7 +467,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             }
             SendMessageA(g_hListLog, WM_SETFONT, (WPARAM)g_hFontCode, TRUE);
 
-            SetTimer(hwnd, IDC_TIMER_REFRESH, 800, NULL);
+            if (!g_hFontTitle || !g_hFontBold || !g_hFontNormal || !g_hFontCode ||
+                !g_hFontStatus || !g_hBrushBg || !g_hBrushCard || !g_hBrushInput ||
+                !g_hBrushTerm || !g_hEditCmd || !g_hEditArgs ||
+                !g_hEditRestarts || !g_hEditDelay || !g_hBtnStart || !g_hBtnStop ||
+                !g_hBtnRestart || !g_hBtnDemoCrash || !g_hBtnDemoNormal ||
+                !g_hBtnDemoCircuit || !g_hListLog ||
+                !SetTimer(hwnd, IDC_TIMER_REFRESH, 800, NULL)) return -1;
             return 0;
         }
 
@@ -469,8 +494,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
                 HBRUSH hBrItem = CreateSolidBrush((dis->itemState & ODS_SELECTED) ?
                                                   RGB(30, 41, 59) : RGB(10, 15, 29));
+                HGDIOBJ old_font = GetCurrentObject(dis->hDC, OBJ_FONT);
                 FillRect(dis->hDC, &dis->rcItem, hBrItem);
-                DeleteObject(hBrItem);
+                if (hBrItem) DeleteObject(hBrItem);
 
                 COLORREF col = RGB(226, 232, 240);
                 if (strstr(text, "[ERROR]")) {
@@ -488,6 +514,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 RECT rcText = dis->rcItem;
                 rcText.left += 8;
                 DrawTextA(dis->hDC, text, -1, &rcText, DT_SINGLELINE | DT_VCENTER);
+                SelectObject(dis->hDC, old_font);
                 return TRUE;
             }
             break;
@@ -555,7 +582,6 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             if (g_hBrushCard) DeleteObject(g_hBrushCard);
             if (g_hBrushInput) DeleteObject(g_hBrushInput);
             if (g_hBrushTerm) DeleteObject(g_hBrushTerm);
-            if (g_hBrushBorder) DeleteObject(g_hBrushBorder);
             PostQuitMessage(0);
             return 0;
     }
