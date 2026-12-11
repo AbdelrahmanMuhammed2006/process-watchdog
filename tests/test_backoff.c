@@ -12,7 +12,7 @@ int test_backoff(void) {
         if (previous >= 0 && delay != previous) varied = 1;
         previous = delay;
     }
-    TEST_ASSERT(varied);
+    TEST_ASSERT(varied && state.attempt == 12);
     state.previous_delay_ms = 80;
     TEST_ASSERT(backoff_next_delay(&state) == 80);
     backoff_reset(&state);

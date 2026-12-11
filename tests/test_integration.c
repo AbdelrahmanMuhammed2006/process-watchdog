@@ -29,7 +29,8 @@ int test_integration(void) {
         pipe = gui_pipe_connect();
         if (pipe != INVALID_HANDLE_VALUE) {
             observed = gui_pipe_request_status(pipe, &status) &&
-                       status.child_command[0] != '\0';
+                       status.child_command[0] != '\0' &&
+                       status.restart_count >= 1;
             gui_pipe_disconnect(pipe);
             pipe = INVALID_HANDLE_VALUE;
         }
