@@ -80,6 +80,18 @@ int gui_pipe_send_command(HANDLE pipe, const char *command) {
            written == (DWORD)length;
 }
 
+int gui_pipe_try_send_command(const char *command) {
+    HANDLE pipe;
+    int result;
+    if (!command) return 0;
+    pipe = CreateFileA(PIPE_NAME, GENERIC_READ | GENERIC_WRITE, 0,
+                       NULL, OPEN_EXISTING, 0, NULL);
+    if (pipe == INVALID_HANDLE_VALUE) return 0;
+    result = gui_pipe_send_command(pipe, command);
+    CloseHandle(pipe);
+    return result;
+}
+
 void gui_pipe_disconnect(HANDLE pipe) {
     if (pipe != INVALID_HANDLE_VALUE && pipe != NULL) CloseHandle(pipe);
 }

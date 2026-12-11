@@ -866,12 +866,16 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM l
                 case IDC_BTN_HELP: show_help(); break;
                 case IDC_BTN_SAVE_REPORT: save_report(); break;
                 case IDC_BTN_CLEAR_LOGS:
-                    if (send_pipe_command("CLEAR_LOGS")) {
+                    if (g_last_log_sequence < g_latest_status.log_sequence)
+                        g_last_log_sequence = g_latest_status.log_sequence;
+                    SendMessageA(g_hListLog, LB_RESETCONTENT, 0, 0);
+                    RedrawWindow(g_hListLog, NULL, NULL,
+                                 RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+                    if (g_status_connected && g_live_running && !g_stop_requested &&
+                        g_hSupervisorProcess &&
+                        WaitForSingleObject(g_hSupervisorProcess, 0) == WAIT_TIMEOUT &&
+                        gui_pipe_try_send_command("CLEAR_LOGS"))
                         g_last_log_sequence = 0;
-                        SendMessageA(g_hListLog, LB_RESETCONTENT, 0, 0);
-                    }
-                    else MessageBoxA(hwnd, "Unable to contact the watchdog pipe.",
-                                     "Clear Logs", MB_OK | MB_ICONWARNING);
                     break;
             }
             return 0;

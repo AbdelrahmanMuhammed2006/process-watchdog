@@ -9,6 +9,7 @@
 HANDLE gui_pipe_connect(void);
 int gui_pipe_request_status(HANDLE hPipe, WatchdogStatus *status);
 int gui_pipe_send_command(HANDLE hPipe, const char *command);
+int gui_pipe_try_send_command(const char *command);
 int gui_pipe_resolve_executable(const char *name, char *path, size_t capacity);
 void gui_pipe_disconnect(HANDLE hPipe);
 
