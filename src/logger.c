@@ -8,6 +8,7 @@
 #include "logger.h"
 
 static FILE *g_log_file = NULL;
+static char g_log_path[MAX_PATH];
 static CRITICAL_SECTION g_log_cs;
 static int g_initialized = 0;
 
@@ -21,7 +22,32 @@ int logger_init(const char *filepath) {
         DeleteCriticalSection(&g_log_cs);
         return -1;
     }
+    if (strlen(filepath) >= sizeof(g_log_path)) {
+        fclose(g_log_file);
+        g_log_file = NULL;
+        DeleteCriticalSection(&g_log_cs);
+        return -1;
+    }
+    strcpy(g_log_path, filepath);
     g_initialized = 1;
+    return 0;
+}
+
+int logger_clear(void) {
+    if (!g_initialized) return -1;
+    EnterCriticalSection(&g_log_cs);
+    if (g_log_file) {
+        fflush(g_log_file);
+        fclose(g_log_file);
+        g_log_file = NULL;
+    }
+    g_log_file = fopen(g_log_path, "w");
+    if (!g_log_file) {
+        g_log_file = fopen(g_log_path, "a");
+        LeaveCriticalSection(&g_log_cs);
+        return -1;
+    }
+    LeaveCriticalSection(&g_log_cs);
     return 0;
 }
 

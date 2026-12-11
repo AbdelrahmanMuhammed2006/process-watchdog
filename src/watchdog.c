@@ -27,27 +27,13 @@ static int check_crash_rate(const Watchdog *wd) {
     int count = 0, i;
     for (i = 0; i < total; i++)
         if (now - wd->last_crash_times[i] <= window_ms) count++;
-    return count >= wd->config.max_crashes_in_window;
+    return count > wd->config.max_crashes_in_window;
 }
 
-static void update_status(Watchdog *wd, DWORD exit_code) {
+static void update_log_tail(Watchdog *wd) {
     FILE *file;
     long size, offset;
     size_t read_count;
-    SYSTEMTIME time;
-    strncpy(wd->status.child_command, wd->config.command,
-            sizeof(wd->status.child_command) - 1);
-    wd->status.child_command[sizeof(wd->status.child_command) - 1] = '\0';
-    wd->status.child_pid = wd->child.pid;
-    wd->status.child_running = wd->child.running;
-    wd->status.restart_count = wd->restart_count;
-    wd->status.last_exit_code = exit_code;
-    wd->status.breaker_state = wd->backoff.breaker_state;
-    GetLocalTime(&time);
-    _snprintf(wd->status.last_restart_time, sizeof(wd->status.last_restart_time),
-              "%04d-%02d-%02d %02d:%02d:%02d",
-              (int)time.wYear, (int)time.wMonth, (int)time.wDay,
-              (int)time.wHour, (int)time.wMinute, (int)time.wSecond);
     file = fopen(wd->config.log_file, "rb");
     if (!file) {
         wd->status.log_tail[0] = '\0';
@@ -68,6 +54,24 @@ static void update_status(Watchdog *wd, DWORD exit_code) {
     read_count = fread(wd->status.log_tail, 1, sizeof(wd->status.log_tail) - 1, file);
     wd->status.log_tail[read_count] = '\0';
     fclose(file);
+}
+
+static void update_status(Watchdog *wd, DWORD exit_code) {
+    SYSTEMTIME time;
+    strncpy(wd->status.child_command, wd->config.command,
+            sizeof(wd->status.child_command) - 1);
+    wd->status.child_command[sizeof(wd->status.child_command) - 1] = '\0';
+    wd->status.child_pid = wd->child.pid;
+    wd->status.child_running = wd->child.running;
+    wd->status.restart_count = wd->restart_count;
+    wd->status.last_exit_code = exit_code;
+    wd->status.breaker_state = wd->backoff.breaker_state;
+    GetLocalTime(&time);
+    _snprintf(wd->status.last_restart_time, sizeof(wd->status.last_restart_time),
+              "%04d-%02d-%02d %02d:%02d:%02d",
+              (int)time.wYear, (int)time.wMonth, (int)time.wDay,
+              (int)time.wHour, (int)time.wMinute, (int)time.wSecond);
+    update_log_tail(wd);
 }
 
 static void cancel_pipe_io(HANDLE pipe, OVERLAPPED *operation) {
@@ -116,7 +120,14 @@ static void handle_pipe_command(Watchdog *wd) {
             logger_log(LOG_INFO, "Received RESTART command via pipe");
             if (process_terminate(&wd->child) == 0) wd->restart_requested = 1;
             else logger_log(LOG_ERROR, "Failed to stop child for restart");
+        } else if (strcmp(command, "CLEAR_LOGS") == 0) {
+            if (logger_clear() == 0) {
+                wd->status.log_tail[0] = '\0';
+            } else {
+                logger_log(LOG_ERROR, "Unable to clear log file");
+            }
         } else if (strcmp(command, "STATUS") == 0) {
+            update_log_tail(wd);
             wd->status.breaker_state = wd->backoff.breaker_state;
             if (pipe_server_send_status(wd->hPipe, &wd->status) != 0)
                 logger_log(LOG_WARN, "Unable to send status through named pipe");
