@@ -1,4 +1,3 @@
-#define _CRT_SECURE_NO_WARNINGS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>
@@ -6,312 +5,327 @@
 #include "watchdog.h"
 #include "logger.h"
 #include "health.h"
-#include "resource_monitor.h"
 
-static Watchdog *g_watchdog_instance = NULL;
+static Watchdog *g_watchdog_instance;
 
 static BOOL WINAPI console_ctrl_handler(DWORD ctrl_type) {
-    (void)ctrl_type;
-    if (g_watchdog_instance) {
-        g_watchdog_instance->running = 0;
-    }
+    if (ctrl_type != CTRL_C_EVENT && ctrl_type != CTRL_BREAK_EVENT &&
+        ctrl_type != CTRL_CLOSE_EVENT && ctrl_type != CTRL_LOGOFF_EVENT &&
+        ctrl_type != CTRL_SHUTDOWN_EVENT) return FALSE;
+    if (g_watchdog_instance) g_watchdog_instance->running = 0;
     return TRUE;
 }
 
-static ULONGLONG filetime_to_ms(FILETIME ft) {
-    ULARGE_INTEGER ul;
-    ul.LowPart = ft.dwLowDateTime;
-    ul.HighPart = ft.dwHighDateTime;
-    return ul.QuadPart / 10000ULL;
-}
-
 static void record_crash_time(Watchdog *wd) {
-    FILETIME now;
-    GetSystemTimeAsFileTime(&now);
-    wd->last_crash_times[wd->crash_time_index % 100] = now;
-    wd->crash_time_index++;
+    wd->last_crash_times[wd->crash_time_index++ % 100] = GetTickCount64();
 }
 
-static int check_crash_rate(Watchdog *wd) {
-    FILETIME now;
-    GetSystemTimeAsFileTime(&now);
-    ULONGLONG now_ms = filetime_to_ms(now);
+static int check_crash_rate(const Watchdog *wd) {
+    ULONGLONG now = GetTickCount64();
     ULONGLONG window_ms = (ULONGLONG)wd->config.crash_window_seconds * 1000ULL;
-
-    int count = 0;
-    int total = (wd->crash_time_index < 100) ? wd->crash_time_index : 100;
-    int i;
-
-    for (i = 0; i < total; i++) {
-        ULONGLONG crash_ms = filetime_to_ms(wd->last_crash_times[i]);
-        if (now_ms - crash_ms <= window_ms) {
-            count++;
-        }
-    }
-
-    return (count >= wd->config.max_crashes_in_window) ? 1 : 0;
+    int total = wd->crash_time_index < 100 ? wd->crash_time_index : 100;
+    int count = 0, i;
+    for (i = 0; i < total; i++)
+        if (now - wd->last_crash_times[i] <= window_ms) count++;
+    return count >= wd->config.max_crashes_in_window;
 }
 
 static void update_status(Watchdog *wd, DWORD exit_code) {
-    strncpy(wd->status.child_command, wd->config.command, sizeof(wd->status.child_command) - 1);
+    FILE *file;
+    long size, offset;
+    size_t read_count;
+    SYSTEMTIME time;
+    strncpy(wd->status.child_command, wd->config.command,
+            sizeof(wd->status.child_command) - 1);
     wd->status.child_command[sizeof(wd->status.child_command) - 1] = '\0';
     wd->status.child_pid = wd->child.pid;
     wd->status.child_running = wd->child.running;
     wd->status.restart_count = wd->restart_count;
     wd->status.last_exit_code = exit_code;
-
-    SYSTEMTIME st;
-    GetLocalTime(&st);
+    wd->status.breaker_state = wd->backoff.breaker_state;
+    GetLocalTime(&time);
     _snprintf(wd->status.last_restart_time, sizeof(wd->status.last_restart_time),
-              "%04d-%02d-%02d %02d:%02d:%02d",
-              st.wYear, st.wMonth, st.wDay,
-              st.wHour, st.wMinute, st.wSecond);
-
-    FILE *fp = fopen(wd->config.log_file, "r");
-    if (fp) {
-        fseek(fp, 0, SEEK_END);
-        long size = ftell(fp);
-        long offset = (size > 1500) ? size - 1500 : 0;
-        fseek(fp, offset, SEEK_SET);
-        size_t n = fread(wd->status.log_tail, 1, sizeof(wd->status.log_tail) - 1, fp);
-        wd->status.log_tail[n] = '\0';
-        fclose(fp);
-    } else {
+              "%04u-%02u-%02u %02u:%02u:%02u",
+              time.wYear, time.wMonth, time.wDay,
+              time.wHour, time.wMinute, time.wSecond);
+    file = fopen(wd->config.log_file, "rb");
+    if (!file) {
         wd->status.log_tail[0] = '\0';
+        return;
     }
+    if (fseek(file, 0, SEEK_END) != 0 || (size = ftell(file)) < 0) {
+        fclose(file);
+        wd->status.log_tail[0] = '\0';
+        return;
+    }
+    offset = size > (long)sizeof(wd->status.log_tail) - 1
+           ? size - (long)sizeof(wd->status.log_tail) + 1 : 0;
+    if (fseek(file, offset, SEEK_SET) != 0) {
+        fclose(file);
+        wd->status.log_tail[0] = '\0';
+        return;
+    }
+    read_count = fread(wd->status.log_tail, 1, sizeof(wd->status.log_tail) - 1, file);
+    wd->status.log_tail[read_count] = '\0';
+    fclose(file);
+}
+
+static void cancel_pipe_io(HANDLE pipe, OVERLAPPED *operation) {
+    DWORD transferred;
+    CancelIoEx(pipe, operation);
+    GetOverlappedResult(pipe, operation, &transferred, TRUE);
 }
 
 static void handle_pipe_command(Watchdog *wd) {
-    if (wd->hPipe == INVALID_HANDLE_VALUE) {
-        return;
-    }
-
-    OVERLAPPED ol;
-    memset(&ol, 0, sizeof(ol));
-    ol.hEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
-
-    if (!ol.hEvent) {
-        return;
-    }
-
-    BOOL connected = ConnectNamedPipe(wd->hPipe, &ol);
-
+    OVERLAPPED operation;
+    BOOL connected;
+    DWORD error;
+    char command[256];
+    if (wd->hPipe == INVALID_HANDLE_VALUE) return;
+    memset(&operation, 0, sizeof(operation));
+    operation.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+    if (!operation.hEvent) return;
+    connected = ConnectNamedPipe(wd->hPipe, &operation);
     if (!connected) {
-        DWORD err = GetLastError();
-        if (err == ERROR_IO_PENDING) {
-            DWORD wait = WaitForSingleObject(ol.hEvent, 50);
+        error = GetLastError();
+        if (error == ERROR_IO_PENDING) {
+            DWORD wait = WaitForSingleObject(operation.hEvent, 50);
             if (wait != WAIT_OBJECT_0) {
-                CancelIo(wd->hPipe);
-                CloseHandle(ol.hEvent);
+                cancel_pipe_io(wd->hPipe, &operation);
+                CloseHandle(operation.hEvent);
                 return;
             }
-        } else if (err != ERROR_PIPE_CONNECTED) {
-            CloseHandle(ol.hEvent);
+            {
+                DWORD transferred;
+                if (!GetOverlappedResult(wd->hPipe, &operation, &transferred, FALSE)) {
+                    CloseHandle(operation.hEvent);
+                    return;
+                }
+            }
+        } else if (error != ERROR_PIPE_CONNECTED) {
+            CloseHandle(operation.hEvent);
             return;
         }
     }
-
-    CloseHandle(ol.hEvent);
-
-    char cmd[256];
-    int result = pipe_server_read_command(wd->hPipe, cmd, sizeof(cmd));
-
-    if (result > 0) {
-        if (strcmp(cmd, "STOP") == 0) {
+    CloseHandle(operation.hEvent);
+    if (pipe_server_read_command(wd->hPipe, command, sizeof(command)) > 0) {
+        if (strcmp(command, "STOP") == 0) {
             logger_log(LOG_INFO, "Received STOP command via pipe");
             wd->running = 0;
-        } else if (strcmp(cmd, "RESTART") == 0) {
+        } else if (strcmp(command, "RESTART") == 0 && process_is_running(&wd->child) > 0) {
             logger_log(LOG_INFO, "Received RESTART command via pipe");
-            if (process_is_running(&wd->child)) {
-                process_terminate(&wd->child);
-            }
-        } else if (strcmp(cmd, "STATUS") == 0) {
-            pipe_server_send_status(wd->hPipe, &wd->status);
+            if (process_terminate(&wd->child) == 0) wd->restart_requested = 1;
+            else logger_log(LOG_ERROR, "Failed to stop child for restart");
+        } else if (strcmp(command, "STATUS") == 0) {
+            wd->status.breaker_state = wd->backoff.breaker_state;
+            if (pipe_server_send_status(wd->hPipe, &wd->status) != 0)
+                logger_log(LOG_WARN, "Unable to send status through named pipe");
         }
     }
-
     DisconnectNamedPipe(wd->hPipe);
 }
 
-int watchdog_init_config(Watchdog *wd, const WatchdogConfig *cfg) {
-    memset(wd, 0, sizeof(Watchdog));
-    wd->hPipe = INVALID_HANDLE_VALUE;
-
-    if (cfg) {
-        wd->config = *cfg;
-    } else {
-        config_set_defaults(&wd->config);
+static void wait_before_restart(Watchdog *wd, int delay_ms) {
+    int waited = 0;
+    while (wd->running && waited < delay_ms) {
+        int slice = delay_ms - waited;
+        if (slice > 100) slice = 100;
+        handle_pipe_command(wd);
+        Sleep((DWORD)slice);
+        waited += slice;
     }
+}
 
+static void apply_resource_metrics(Watchdog *wd) {
+    ResourceMetrics metrics;
+    unsigned int previous_flags = wd->status.anomaly_flags;
+    if (resource_monitor_collect(wd->child.hProcess, &wd->monitor,
+                                wd->config.max_cpu_percent,
+                                wd->config.max_memory_mb, &metrics) != 0) {
+        logger_log(LOG_WARN, "Unable to collect child resource metrics");
+        return;
+    }
+    wd->status.cpu_percent = metrics.cpu_percent;
+    wd->status.memory_mb = metrics.memory_mb;
+    wd->status.cpu_ewma = metrics.cpu_ewma;
+    wd->status.cpu_zscore = metrics.cpu_zscore;
+    wd->status.memory_growth_mb_per_min = metrics.memory_growth_mb_per_min;
+    wd->status.anomaly_flags = metrics.anomaly_flags;
+    wd->status.breaker_state = wd->backoff.breaker_state;
+    if (metrics.anomaly_flags && metrics.anomaly_flags != previous_flags) {
+        logger_log(LOG_WARN, "Resource anomaly flags 0x%02X (CPU %.1f%%, RAM %.1f MB, Z %.2f, RAM slope %.2f MB/min)",
+                   metrics.anomaly_flags, metrics.cpu_percent, metrics.memory_mb,
+                   metrics.cpu_zscore, metrics.memory_growth_mb_per_min);
+    }
+}
+
+int watchdog_init_config(Watchdog *wd, const WatchdogConfig *cfg) {
+    if (!wd) return -1;
+    memset(wd, 0, sizeof(*wd));
+    wd->hPipe = INVALID_HANDLE_VALUE;
+    if (cfg) wd->config = *cfg;
+    else config_set_defaults(&wd->config);
     if (logger_init(wd->config.log_file) != 0) {
         fprintf(stderr, "Failed to initialize logger: %s\n", wd->config.log_file);
         return -1;
     }
-
-    backoff_init(&wd->backoff, wd->config.restart_delay_ms, wd->config.max_restart_delay_ms);
-
+    backoff_init(&wd->backoff, wd->config.restart_delay_ms,
+                 wd->config.max_restart_delay_ms);
+    resource_monitor_init(&wd->monitor);
     wd->hPipe = pipe_server_create();
-    if (wd->hPipe == INVALID_HANDLE_VALUE) {
+    if (wd->hPipe == INVALID_HANDLE_VALUE)
         logger_log(LOG_WARN, "Failed to create named pipe server");
-    }
-
     wd->running = 1;
-    wd->restart_count = 0;
-    wd->crash_time_index = 0;
-
     g_watchdog_instance = wd;
-    SetConsoleCtrlHandler(console_ctrl_handler, TRUE);
-
-    logger_log(LOG_INFO, "Watchdog initialized for command: %s %s", wd->config.command, wd->config.args);
-
+    if (!SetConsoleCtrlHandler(console_ctrl_handler, TRUE))
+        logger_log(LOG_WARN, "Unable to register console shutdown handler");
+    logger_log(LOG_INFO, "Watchdog initialized for command: %s %s",
+               wd->config.command, wd->config.args);
     return 0;
 }
 
 int watchdog_init(Watchdog *wd, const char *config_path) {
-    WatchdogConfig cfg;
-    if (config_path) {
-        if (config_load(config_path, &cfg) != 0) {
-            fprintf(stderr, "Failed to load config: %s\n", config_path);
-            return -1;
-        }
-        return watchdog_init_config(wd, &cfg);
+    WatchdogConfig config;
+    if (!config_path) return watchdog_init_config(wd, NULL);
+    if (config_load(config_path, &config) != 0) {
+        fprintf(stderr, "Failed to load config: %s\n", config_path);
+        return -1;
     }
-    return watchdog_init_config(wd, NULL);
+    return watchdog_init_config(wd, &config);
 }
 
 int watchdog_run(Watchdog *wd) {
-    if (wd->config.command[0] == '\0') {
+    DWORD health_timer = 0;
+    if (!wd || !wd->config.command[0]) {
         logger_log(LOG_ERROR, "No command specified");
         return -1;
     }
-
-    DWORD health_check_timer = 0;
-
     while (wd->running) {
-        logger_log(LOG_INFO, "Starting child process (attempt %d/%d): %s",
-                   wd->restart_count + 1, wd->config.max_restarts, wd->config.command);
-
-        if (process_start(&wd->child, wd->config.command, wd->config.args) != 0) {
-            logger_log(LOG_ERROR, "Failed to start process: %s", wd->config.command);
-            int delay = backoff_next_delay(&wd->backoff);
-            logger_log(LOG_INFO, "Waiting %d ms before retry", delay);
-            Sleep((DWORD)delay);
-            wd->restart_count++;
-
-            if (wd->restart_count >= wd->config.max_restarts) {
-                logger_log(LOG_ERROR, "Maximum restart attempts (%d) exceeded", wd->config.max_restarts);
-                return -1;
-            }
+        DWORD exit_code = 0;
+        ULONGLONG started_at;
+        int stable_reset = 0;
+        if (!backoff_breaker_allow(&wd->backoff, GetTickCount64())) {
+            wd->status.breaker_state = wd->backoff.breaker_state;
+            handle_pipe_command(wd);
+            Sleep(100);
             continue;
         }
-
-        logger_log(LOG_INFO, "Child process started with PID %lu", (unsigned long)wd->child.pid);
+        logger_log(LOG_INFO, "Starting child process (attempt %d/%d): %s",
+                   wd->restart_count + 1, wd->config.max_restarts, wd->config.command);
+        if (process_start(&wd->child, wd->config.command, wd->config.args) != 0) {
+            logger_log(LOG_ERROR, "Failed to start process: %s", wd->config.command);
+            backoff_breaker_failure(&wd->backoff, GetTickCount64());
+            wd->restart_count++;
+            update_status(wd, (DWORD)-1);
+            if (wd->restart_count >= wd->config.max_restarts) {
+                logger_log(LOG_ERROR, "Maximum restart attempts (%d) exceeded",
+                           wd->config.max_restarts);
+                return -1;
+            }
+            wait_before_restart(wd, backoff_next_delay(&wd->backoff));
+            continue;
+        }
+        logger_log(LOG_INFO, "Child process started with PID %lu",
+                   (unsigned long)wd->child.pid);
         update_status(wd, 0);
-        health_check_timer = 0;
-
+        resource_monitor_init(&wd->monitor);
+        started_at = GetTickCount64();
+        health_timer = 0;
         while (wd->running) {
-            DWORD exit_code = 0;
+            if (wd->restart_requested) {
+                wd->restart_requested = 0;
+                backoff_breaker_failure(&wd->backoff, GetTickCount64());
+                wd->restart_count++;
+                update_status(wd, wd->status.last_exit_code);
+                if (wd->restart_count >= wd->config.max_restarts) {
+                    wd->running = 0;
+                    return -1;
+                }
+                wait_before_restart(wd, backoff_next_delay(&wd->backoff));
+                break;
+            }
             int wait_result = process_wait(&wd->child, 1000, &exit_code);
-
             if (wait_result == 0) {
                 logger_log(LOG_INFO, "Child process (PID %lu) exited with code %lu",
                            (unsigned long)wd->child.pid, (unsigned long)exit_code);
                 update_status(wd, exit_code);
-
                 if (exit_code == 0 && !wd->config.restart_on_normal_exit) {
                     logger_log(LOG_INFO, "Child exited normally, not restarting");
                     wd->running = 0;
                     return 0;
                 }
-
-                record_crash_time(wd);
-
-                if (check_crash_rate(wd)) {
-                    logger_log(LOG_ERROR, "Crash rate exceeded: %d crashes within %d seconds",
-                               wd->config.max_crashes_in_window, wd->config.crash_window_seconds);
-                    wd->running = 0;
-                    return -1;
-                }
-
-                wd->restart_count++;
-                if (wd->restart_count >= wd->config.max_restarts) {
-                    logger_log(LOG_ERROR, "Maximum restart attempts (%d) exceeded", wd->config.max_restarts);
-                    wd->running = 0;
-                    return -1;
-                }
-
-                int delay = backoff_next_delay(&wd->backoff);
-                logger_log(LOG_INFO, "Restarting in %d ms (attempt %d/%d)",
-                           delay, wd->restart_count + 1, wd->config.max_restarts);
-                Sleep((DWORD)delay);
-                break;
-            }
-
-            if (wait_result < 0) {
-                logger_log(LOG_ERROR, "Error waiting for child process");
-                break;
-            }
-
-            if (wd->config.health_check_enabled) {
-                health_check_timer += 1000;
-                if (health_check_timer >= (DWORD)wd->config.health_check_interval_ms) {
-                    health_check_timer = 0;
-                    int healthy = health_check_tcp("127.0.0.1", wd->config.health_check_port, 2000);
-                    if (!healthy) {
-                        logger_log(LOG_WARN, "Health check failed on port %d", wd->config.health_check_port);
+                if (exit_code != 0) {
+                    record_crash_time(wd);
+                    if (check_crash_rate(wd)) {
+                        logger_log(LOG_ERROR, "Crash rate exceeded: %d crashes within %d seconds",
+                                   wd->config.max_crashes_in_window,
+                                   wd->config.crash_window_seconds);
+                        wd->running = 0;
+                        return -1;
                     }
                 }
-            }
-
-            if (wd->config.resource_monitor_enabled && process_is_running(&wd->child)) {
-                double cpu = 0.0, mem = 0.0;
-                resource_get_cpu_percent(wd->child.hProcess, &cpu);
-                resource_get_memory_mb(wd->child.hProcess, &mem);
-                wd->status.cpu_percent = cpu;
-                wd->status.memory_mb = mem;
-
-                if (cpu > (double)wd->config.max_cpu_percent) {
-                    logger_log(LOG_WARN, "CPU usage %.1f%% exceeds limit %d%%", cpu, wd->config.max_cpu_percent);
+                backoff_breaker_failure(&wd->backoff, GetTickCount64());
+                wd->restart_count++;
+                if (wd->restart_count >= wd->config.max_restarts) {
+                    logger_log(LOG_ERROR, "Maximum restart attempts (%d) exceeded",
+                               wd->config.max_restarts);
+                    wd->running = 0;
+                    return -1;
                 }
-                if (mem > (double)wd->config.max_memory_mb) {
-                    logger_log(LOG_WARN, "Memory usage %.1f MB exceeds limit %d MB", mem, wd->config.max_memory_mb);
+                wait_before_restart(wd, backoff_next_delay(&wd->backoff));
+                break;
+            }
+            if (wait_result < 0) {
+                logger_log(LOG_ERROR, "Error waiting for child process");
+                if (wd->child.hProcess) process_terminate(&wd->child);
+                break;
+            }
+            if (!stable_reset && GetTickCount64() - started_at >= 30000) {
+                backoff_breaker_success(&wd->backoff);
+                wd->status.breaker_state = CIRCUIT_CLOSED;
+                stable_reset = 1;
+            }
+            if (wd->config.health_check_enabled) {
+                health_timer += 1000;
+                if (health_timer >= (DWORD)wd->config.health_check_interval_ms) {
+                    health_timer = 0;
+                    if (!health_check_tcp("127.0.0.1",
+                                          wd->config.health_check_port, 2000))
+                        logger_log(LOG_WARN, "Health check failed on port %d",
+                                   wd->config.health_check_port);
                 }
             }
-
+            if (wd->config.resource_monitor_enabled)
+                apply_resource_metrics(wd);
             handle_pipe_command(wd);
         }
-
-        if (!wd->running) {
-            break;
-        }
-
-        if (wd->child.running) {
-            backoff_reset(&wd->backoff);
-        }
+        if (!wd->running) break;
+        if (wd->child.hProcess) process_terminate(&wd->child);
     }
-
     return 0;
 }
 
 void watchdog_stop(Watchdog *wd) {
+    if (!wd) return;
     wd->running = 0;
-    if (process_is_running(&wd->child)) {
-        logger_log(LOG_INFO, "Stopping child process (PID %lu)", (unsigned long)wd->child.pid);
-        process_terminate(&wd->child);
+    if (wd->child.hProcess) {
+        logger_log(LOG_INFO, "Stopping child process (PID %lu)",
+                   (unsigned long)wd->child.pid);
+        if (process_terminate(&wd->child) != 0)
+            logger_log(LOG_ERROR, "Failed to stop child process");
     }
 }
 
 void watchdog_cleanup(Watchdog *wd) {
-    if (process_is_running(&wd->child)) {
-        process_terminate(&wd->child);
+    if (!wd) return;
+    wd->running = 0;
+    if (wd->child.hProcess) process_terminate(&wd->child);
+    if (wd->hPipe != INVALID_HANDLE_VALUE) {
+        pipe_server_close(wd->hPipe);
+        wd->hPipe = INVALID_HANDLE_VALUE;
     }
-
-    pipe_server_close(wd->hPipe);
-    wd->hPipe = INVALID_HANDLE_VALUE;
-
     logger_log(LOG_INFO, "Watchdog shutting down");
     logger_close();
-
     SetConsoleCtrlHandler(console_ctrl_handler, FALSE);
     g_watchdog_instance = NULL;
 }

@@ -7,16 +7,19 @@
 #include "process.h"
 #include "backoff.h"
 #include "pipe_server.h"
+#include "resource_monitor.h"
 
 typedef struct {
     WatchdogConfig config;
     ManagedProcess child;
     BackoffState backoff;
+    ResourceMonitor monitor;
     WatchdogStatus status;
     HANDLE hPipe;
     int running;
     int restart_count;
-    FILETIME last_crash_times[100];
+    int restart_requested;
+    ULONGLONG last_crash_times[100];
     int crash_time_index;
 } Watchdog;
 
