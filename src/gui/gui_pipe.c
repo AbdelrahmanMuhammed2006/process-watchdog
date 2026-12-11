@@ -92,6 +92,56 @@ int gui_pipe_try_send_command(const char *command) {
     return result;
 }
 
+void gui_pipe_filter_status_logs(WatchdogStatus *status,
+                                 unsigned long long after_sequence) {
+    unsigned int i, count, retained = 0, tail_start;
+    size_t tail_length = 0, write_length = 0;
+    if (!status) return;
+    count = status->log_line_count;
+    if (count > PIPE_LOG_LINES) count = PIPE_LOG_LINES;
+    for (i = 0; i < count; i++) {
+        unsigned long long sequence = status->log_sequences[i];
+        if (sequence <= after_sequence) continue;
+        if (retained != i) {
+            status->log_sequences[retained] = sequence;
+            memcpy(status->log_lines[retained], status->log_lines[i],
+                   PIPE_LOG_LINE_SIZE);
+        }
+        retained++;
+    }
+    status->log_line_count = retained;
+    if (retained < PIPE_LOG_LINES) {
+        memset(&status->log_sequences[retained], 0,
+               (PIPE_LOG_LINES - retained) * sizeof(status->log_sequences[0]));
+        memset(&status->log_lines[retained], 0,
+               (PIPE_LOG_LINES - retained) * sizeof(status->log_lines[0]));
+    }
+    status->log_tail[0] = '\0';
+    tail_start = retained;
+    while (tail_start > 0) {
+        size_t length = strlen(status->log_lines[tail_start - 1]);
+        size_t needed = length + (tail_length ? 1 : 0);
+        if (needed > sizeof(status->log_tail) - 1 - tail_length) break;
+        tail_length += needed;
+        tail_start--;
+    }
+    for (i = tail_start; i < retained; i++) {
+        size_t length = strlen(status->log_lines[i]);
+        if (write_length) status->log_tail[write_length++] = '\n';
+        memcpy(status->log_tail + write_length, status->log_lines[i], length);
+        write_length += length;
+        status->log_tail[write_length] = '\0';
+    }
+}
+
+void gui_pipe_clear_status_logs(WatchdogStatus *status) {
+    if (!status) return;
+    status->log_line_count = 0;
+    status->log_tail[0] = '\0';
+    memset(status->log_lines, 0, sizeof(status->log_lines));
+    memset(status->log_sequences, 0, sizeof(status->log_sequences));
+}
+
 void gui_pipe_disconnect(HANDLE pipe) {
     if (pipe != INVALID_HANDLE_VALUE && pipe != NULL) CloseHandle(pipe);
 }

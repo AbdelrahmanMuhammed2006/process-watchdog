@@ -6,6 +6,32 @@
 #include "../src/backoff.h"
 #include "../src/gui/gui_pipe.h"
 
+static int test_log_snapshot_filter(void) {
+    WatchdogStatus status;
+    memset(&status, 0, sizeof(status));
+    status.log_sequence = 3;
+    status.log_line_count = 3;
+    status.log_sequences[0] = 1;
+    status.log_sequences[1] = 2;
+    status.log_sequences[2] = 3;
+    strcpy(status.log_lines[0], "cleared one");
+    strcpy(status.log_lines[1], "cleared two");
+    strcpy(status.log_lines[2], "new log");
+    strcpy(status.log_tail, "stale log tail");
+    gui_pipe_filter_status_logs(&status, 2);
+    if (status.log_line_count != 1 || status.log_sequences[0] != 3 ||
+        strcmp(status.log_lines[0], "new log") != 0 ||
+        strcmp(status.log_tail, "new log") != 0) return 1;
+    gui_pipe_filter_status_logs(&status, 3);
+    if (status.log_line_count != 0 || status.log_tail[0] != '\0') return 1;
+    status.log_line_count = 1;
+    strcpy(status.log_lines[0], "cached");
+    strcpy(status.log_tail, "cached");
+    gui_pipe_clear_status_logs(&status);
+    return status.log_line_count != 0 || status.log_tail[0] != '\0' ||
+           status.log_sequence != 3;
+}
+
 int test_integration(void) {
     STARTUPINFOA startup;
     PROCESS_INFORMATION process;
@@ -16,6 +42,7 @@ int test_integration(void) {
     HANDLE pipe = INVALID_HANDLE_VALUE;
     int observed = 0, i;
     memset(&status, 0, sizeof(status));
+    if (test_log_snapshot_filter()) return 1;
     if (!gui_pipe_resolve_executable("watchdog.exe", watchdog_path, sizeof(watchdog_path)) ||
         !gui_pipe_resolve_executable("dummy_target.exe", target_path, sizeof(target_path)))
         return 1;

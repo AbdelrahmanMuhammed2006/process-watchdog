@@ -36,7 +36,8 @@ static HANDLE g_hSupervisorJob, g_hSupervisorProcess;
 static WatchdogStatus g_latest_status;
 static int g_status_connected, g_supervisor_seen, g_stop_requested;
 static int g_live_running;
-static unsigned long long g_last_log_sequence, g_fast_poll_until;
+static unsigned long long g_last_log_sequence, g_cleared_log_sequence, g_fast_poll_until;
+static long g_log_file_offset;
 static int g_command_x, g_args_x, g_retries_x, g_delay_x;
 static double g_cpu_history[60], g_ewma_history[60], g_ram_history[60];
 static unsigned int g_history_count, g_history_next;
@@ -44,6 +45,7 @@ static unsigned int g_history_count, g_history_next;
 static void format_anomalies(char *text, size_t capacity, unsigned int flags);
 static int send_pipe_command(const char *command);
 static void read_log_file(void);
+static void set_log_file_offset_to_end(void);
 
 static void set_control_font(HWND control, HFONT font) {
     if (control) SendMessageA(control, WM_SETFONT, (WPARAM)font, TRUE);
@@ -192,6 +194,8 @@ static void launch_supervisor(const char *command, const char *args,
         g_hSupervisorJob = NULL;
         return;
     }
+    g_log_file_offset = 0;
+    set_log_file_offset_to_end();
     memset(&startup, 0, sizeof(startup));
     startup.cb = sizeof(startup);
     memset(&process, 0, sizeof(process));
@@ -224,6 +228,7 @@ static void launch_supervisor(const char *command, const char *args,
     g_stop_requested = 0;
     g_live_running = 0;
     g_last_log_sequence = 0;
+    g_cleared_log_sequence = 0;
     memset(g_cpu_history, 0, sizeof(g_cpu_history));
     memset(g_ewma_history, 0, sizeof(g_ewma_history));
     memset(g_ram_history, 0, sizeof(g_ram_history));
@@ -398,8 +403,13 @@ static void append_log_line(const char *line) {
     if (count > 0) SendMessageA(g_hListLog, LB_SETTOPINDEX, count - 1, 0);
 }
 
-static void sync_log_history(const WatchdogStatus *status) {
+static void sync_log_history(WatchdogStatus *status) {
     unsigned int i;
+    if (status->log_sequence < g_cleared_log_sequence) {
+        g_cleared_log_sequence = 0;
+        g_last_log_sequence = 0;
+    }
+    gui_pipe_filter_status_logs(status, g_cleared_log_sequence);
     for (i = 0; i < status->log_line_count; i++) {
         unsigned long long sequence = status->log_sequences[i];
         if (sequence > g_last_log_sequence) {
@@ -417,44 +427,38 @@ static void record_telemetry(const WatchdogStatus *status) {
     if (g_history_count < 60) g_history_count++;
 }
 
-static void read_log_file(void) {
-    char path[MAX_PATH], line[8192], matching_line[PIPE_LOG_LINE_SIZE];
+static void set_log_file_offset_to_end(void) {
+    char path[MAX_PATH];
     FILE *file;
-    char last_line[PIPE_LOG_LINE_SIZE] = "";
-    long resume_offset = 0;
-    int count, found = 0;
     if (!gui_pipe_resolve_executable("watchdog.log", path, sizeof(path)) ||
         !(file = fopen(path, "rb"))) return;
-    count = (int)SendMessageA(g_hListLog, LB_GETCOUNT, 0, 0);
-    if (count > 0) {
-        SendMessageA(g_hListLog, LB_GETTEXT, count - 1, (LPARAM)last_line);
-    } else {
-        found = 1;
+    if (fseek(file, 0, SEEK_END) == 0) {
+        long offset = ftell(file);
+        if (offset >= 0) g_log_file_offset = offset;
     }
-    while (fgets(line, sizeof(line), file)) {
-        size_t length = strlen(line);
-        while (length && (line[length - 1] == '\n' || line[length - 1] == '\r'))
-            line[--length] = '\0';
-        if (count > 0) {
-            size_t match_length = length < sizeof(matching_line) - 1
-                                ? length : sizeof(matching_line) - 1;
-            memcpy(matching_line, line, match_length);
-            matching_line[match_length] = '\0';
-        }
-        if (count > 0 && strcmp(matching_line, last_line) == 0) {
-            long offset = ftell(file);
-            if (offset >= 0) {
-                resume_offset = offset;
-                found = 1;
-            }
-        }
+    fclose(file);
+}
+
+static void read_log_file(void) {
+    char path[MAX_PATH], line[8192];
+    FILE *file;
+    long file_size;
+    if (!gui_pipe_resolve_executable("watchdog.log", path, sizeof(path)) ||
+        !(file = fopen(path, "rb"))) return;
+    if (fseek(file, 0, SEEK_END) != 0 ||
+        (file_size = ftell(file)) < 0) {
+        fclose(file);
+        return;
     }
-    if (found && fseek(file, resume_offset, SEEK_SET) == 0) {
+    if (g_log_file_offset > file_size) g_log_file_offset = 0;
+    if (fseek(file, g_log_file_offset, SEEK_SET) == 0) {
         while (fgets(line, sizeof(line), file)) {
             size_t length = strlen(line);
+            long offset = ftell(file);
             while (length && (line[length - 1] == '\n' || line[length - 1] == '\r'))
                 line[--length] = '\0';
             append_log_line(line);
+            if (offset >= 0) g_log_file_offset = offset;
         }
     }
     fclose(file);
@@ -474,14 +478,17 @@ static int update_telemetry(void) {
         return 0;
     }
     if (gui_pipe_request_status(pipe, &status)) {
-        changed = !g_status_connected || status_changed(&status);
+        int first_connection = !g_status_connected;
+        int logs_changed = status.log_sequence != g_latest_status.log_sequence;
         sync_log_history(&status);
+        changed = !g_status_connected || status_changed(&status);
         if (changed) record_telemetry(&status);
         g_latest_status = status;
         g_status_connected = 1;
         g_supervisor_seen = 1;
         g_stop_requested = 0;
         g_live_running = status.child_running;
+        if (first_connection || logs_changed) set_log_file_offset_to_end();
         gui_pipe_disconnect(pipe);
         return changed;
     } else if (g_status_connected) {
@@ -866,8 +873,21 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM l
                 case IDC_BTN_HELP: show_help(); break;
                 case IDC_BTN_SAVE_REPORT: save_report(); break;
                 case IDC_BTN_CLEAR_LOGS:
-                    if (g_last_log_sequence < g_latest_status.log_sequence)
-                        g_last_log_sequence = g_latest_status.log_sequence;
+                    g_cleared_log_sequence = g_last_log_sequence;
+                    if (g_latest_status.log_sequence > g_cleared_log_sequence)
+                        g_cleared_log_sequence = g_latest_status.log_sequence;
+                    {
+                        unsigned int i, count = g_latest_status.log_line_count;
+                        if (count > PIPE_LOG_LINES) count = PIPE_LOG_LINES;
+                        for (i = 0; i < count; i++)
+                            if (g_latest_status.log_sequences[i] >
+                                g_cleared_log_sequence)
+                                g_cleared_log_sequence =
+                                    g_latest_status.log_sequences[i];
+                    }
+                    g_last_log_sequence = g_cleared_log_sequence;
+                    gui_pipe_clear_status_logs(&g_latest_status);
+                    set_log_file_offset_to_end();
                     SendMessageA(g_hListLog, LB_RESETCONTENT, 0, 0);
                     RedrawWindow(g_hListLog, NULL, NULL,
                                  RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
