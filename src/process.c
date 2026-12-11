@@ -67,7 +67,8 @@ int process_start(ManagedProcess *proc, const char *command, const char *args) {
         memcpy(cmdline + length, args, strlen(args) + 1);
     }
     if (!CreateProcessA(NULL, cmdline, NULL, NULL, FALSE,
-                        CREATE_NEW_PROCESS_GROUP, NULL, NULL, &si, &pi)) return -1;
+                        CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
+                        NULL, NULL, &si, &pi)) return -1;
     proc->hProcess = pi.hProcess;
     proc->hThread = pi.hThread;
     proc->pid = pi.dwProcessId;

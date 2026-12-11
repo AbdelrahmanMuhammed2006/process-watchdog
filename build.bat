@@ -59,8 +59,13 @@ set "RESULT=1"
 goto done
 
 :direct_clean
-if exist build rmdir /s /q build
+rmdir /s /q build 2>nul
+if not exist build goto direct_clean_done
 set "RESULT=%ERRORLEVEL%"
+goto done
+
+:direct_clean_done
+set "RESULT=0"
 goto done
 
 :use_make
@@ -73,7 +78,7 @@ gcc -std=c99 -Wall -Wextra -Isrc src\main.c src\config.c src\logger.c src\proces
 exit /b %ERRORLEVEL%
 
 :build_gui
-gcc -std=c99 -Wall -Wextra -Isrc -mwindows src\gui\gui_main.c src\gui\gui_window.c src\gui\gui_pipe.c src\config.c src\logger.c src\process.c src\backoff.c src\resource_monitor.c src\health.c src\pipe_server.c src\watchdog.c -o build\watchdog-gui.exe -lgdi32 -luser32 -lcomctl32 -lpsapi -lws2_32 -lm
+gcc -std=c99 -Wall -Wextra -Isrc -mwindows src\gui\gui_main.c src\gui\gui_window.c src\gui\gui_pipe.c src\config.c src\logger.c src\process.c src\backoff.c src\resource_monitor.c src\health.c src\pipe_server.c src\watchdog.c -o build\watchdog-gui.exe -lpsapi -lws2_32 -lgdi32 -luser32 -lcomctl32 -lcomdlg32 -lm
 exit /b %ERRORLEVEL%
 
 :build_tests

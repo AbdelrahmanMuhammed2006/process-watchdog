@@ -11,6 +11,9 @@
 #define IDC_BTN_DEMO_CRASH    1004
 #define IDC_BTN_DEMO_NORMAL   1005
 #define IDC_BTN_DEMO_CIRCUIT  1006
+#define IDC_BTN_BROWSE        1007
+#define IDC_BTN_HELP          1008
+#define IDC_BTN_CLEAR_LOGS    1009
 
 #define IDC_EDIT_CMD          1010
 #define IDC_EDIT_ARGS         1011
@@ -19,6 +22,8 @@
 
 #define IDC_LIST_LOG          1020
 #define IDC_TIMER_REFRESH     1
+#define IDC_MIN_WIDTH         920
+#define IDC_MIN_HEIGHT        620
 
 int gui_create_window(HINSTANCE hInstance);
 int gui_run_message_loop(void);

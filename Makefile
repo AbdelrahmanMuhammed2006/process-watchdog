@@ -2,7 +2,7 @@ CC = gcc
 CFLAGS ?= -std=c99 -Wall -Wextra -Isrc -Itests
 CORE_SOURCES = src/main.c src/config.c src/logger.c src/process.c src/backoff.c src/resource_monitor.c src/health.c src/pipe_server.c src/watchdog.c
 COMMON_LIBS = -lpsapi -lws2_32 -lm
-GUI_LIBS = -lgdi32 -luser32 -lcomctl32 -lpsapi -lws2_32 -lm
+GUI_LIBS = -lpsapi -lws2_32 -lgdi32 -luser32 -lcomctl32 -lcomdlg32 -lm
 TEST_SOURCES = tests/test_runner.c tests/test_backoff.c tests/test_config.c tests/test_resource_monitor.c tests/test_integration.c src/backoff.c src/config.c src/resource_monitor.c src/gui/gui_pipe.c
 
 .PHONY: all core gui tests clean
@@ -32,4 +32,4 @@ build/tests.exe: $(TEST_SOURCES) | build
 	$(CC) $(CFLAGS) $(TEST_SOURCES) -o $@ $(COMMON_LIBS)
 
 clean:
-	cmd /c "if exist build rmdir /s /q build"
+	rm -rf build
