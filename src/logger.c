@@ -6,6 +6,7 @@
 #include <stdarg.h>
 #include <time.h>
 #include "logger.h"
+#include "pipe_server.h"
 
 static FILE *g_log_file = NULL;
 static char g_log_path[MAX_PATH];
@@ -47,6 +48,7 @@ int logger_clear(void) {
         LeaveCriticalSection(&g_log_cs);
         return -1;
     }
+    pipe_server_clear_replay();
     LeaveCriticalSection(&g_log_cs);
     return 0;
 }
@@ -83,6 +85,12 @@ void logger_log(LogLevel level, const char *fmt, ...) {
 
     fprintf(g_log_file, "[%s] [%s] %s\n", timestamp, level_str, message);
     fflush(g_log_file);
+    {
+        char line[PIPE_LOG_LINE_SIZE];
+        _snprintf(line, sizeof(line), "[%s] [%s] %s", timestamp, level_str, message);
+        line[sizeof(line) - 1] = '\0';
+        pipe_server_record_log(line);
+    }
 
     printf("[%s] [%s] %s\n", timestamp, level_str, message);
 

@@ -41,6 +41,10 @@ int main(int argc, char *argv[]) {
                 cli_config.restart_delay_ms = atoi(argv[++i]);
             } else if (strcmp(argv[i], "--args") == 0 && i + 1 < argc) {
                 strncpy(cli_config.args, argv[++i], sizeof(cli_config.args) - 1);
+            } else if (strcmp(argv[i], "--restart-on-clean-exit") == 0) {
+                cli_config.restart_on_clean_exit = 1;
+            } else if (strcmp(argv[i], "--resource-monitor") == 0) {
+                cli_config.resource_monitor_enabled = 1;
             } else {
                 fprintf(stderr, "Unknown option: %s\n", argv[i]);
                 print_usage(argv[0]);

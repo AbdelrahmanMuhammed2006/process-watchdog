@@ -31,10 +31,12 @@ static HBRUSH g_hBrushBg, g_hBrushCard, g_hBrushInput, g_hBrushTerm;
 static HWND g_hEditCmd, g_hEditArgs, g_hEditRestarts, g_hEditDelay, g_hListLog;
 static HWND g_hBtnBrowse, g_hBtnStart, g_hBtnStop, g_hBtnRestart;
 static HWND g_hBtnDemoCrash, g_hBtnDemoNormal, g_hBtnDemoCircuit, g_hBtnHelp, g_hBtnClear;
+static HWND g_hBtnDemoWindow, g_hCheckRestart;
 static HANDLE g_hProcessJob;
 static WatchdogStatus g_latest_status;
-static int g_status_connected;
+static int g_status_connected, g_supervisor_seen, g_stop_requested;
 static int g_live_running;
+static unsigned long long g_last_log_sequence, g_fast_poll_until;
 static int g_command_x, g_args_x, g_retries_x, g_delay_x, g_input_y;
 
 static void format_anomalies(char *text, size_t capacity, unsigned int flags);
@@ -49,7 +51,7 @@ static void layout_controls(HWND hwnd) {
     int command_x, browse_width = 92, restart_width = 112, delay_width = 112;
     int command_width, args_x, args_width, button_width, gap = 8;
     int i, cards_y = 302, log_y;
-    HWND controls[8];
+    HWND controls[9];
     GetClientRect(hwnd, &client);
     width = client.right;
     height = client.bottom;
@@ -72,6 +74,7 @@ static void layout_controls(HWND hwnd) {
     MoveWindow(g_hEditRestarts, args_x + args_width + 12, input_y, restart_width, CONTROL_HEIGHT, TRUE);
     MoveWindow(g_hEditDelay, args_x + args_width + restart_width + 24, input_y,
                delay_width, CONTROL_HEIGHT, TRUE);
+    MoveWindow(g_hCheckRestart, MARGIN + 12, 171, 260, 22, TRUE);
     g_command_x = command_x;
     g_args_x = args_x;
     g_retries_x = args_x + args_width + 12;
@@ -84,10 +87,11 @@ static void layout_controls(HWND hwnd) {
     controls[5] = g_hBtnDemoCircuit;
     controls[6] = g_hBtnHelp;
     controls[7] = g_hBtnClear;
-    button_width = (width - 2 * MARGIN - 3 * gap) / 4;
-    for (i = 0; i < 8; i++)
-        MoveWindow(controls[i], MARGIN + (i % 4) * (button_width + gap),
-                   buttons_y + (i / 4) * 38, button_width, 34, TRUE);
+    controls[8] = g_hBtnDemoWindow;
+    button_width = (width - 2 * MARGIN - 4 * gap) / 5;
+    for (i = 0; i < 9; i++)
+        MoveWindow(controls[i], MARGIN + (i % 5) * (button_width + gap),
+                   buttons_y + (i / 5) * 38, button_width, 34, TRUE);
     log_y = cards_y + 184;
     MoveWindow(g_hListLog, MARGIN, log_y, width - 2 * MARGIN,
                height - log_y - MARGIN, TRUE);
@@ -103,9 +107,7 @@ static void set_input_values(const char *command, const char *args,
 
 static void launch_supervisor(const char *command, const char *args,
                               int max_restarts, int delay_ms) {
-    char executable[MAX_PATH], command_line[2048];
-    DWORD path_length;
-    char *slash;
+    char executable[MAX_PATH], command_line[2048], watchdog_path[MAX_PATH];
     int length;
     STARTUPINFOA startup;
     PROCESS_INFORMATION process;
@@ -114,23 +116,27 @@ static void launch_supervisor(const char *command, const char *args,
                     "Launch Error", MB_OK | MB_ICONERROR);
         return;
     }
-    path_length = GetModuleFileNameA(NULL, executable, sizeof(executable));
-    if (!path_length || path_length >= sizeof(executable)) {
-        MessageBoxA(g_hMainWnd, "Unable to locate the GUI executable directory.",
+    if (!gui_pipe_resolve_executable("watchdog.exe", watchdog_path,
+                                     sizeof(watchdog_path)) ||
+        !gui_pipe_resolve_executable(".", executable, sizeof(executable))) {
+        MessageBoxA(g_hMainWnd, "Unable to resolve the GUI executable directory.",
                     "Launch Error", MB_OK | MB_ICONERROR);
         return;
     }
-    executable[path_length] = '\0';
-    slash = strrchr(executable, '\\');
-    if (!slash) {
-        MessageBoxA(g_hMainWnd, "Unable to resolve the watchdog executable path.",
-                    "Launch Error", MB_OK | MB_ICONERROR);
-        return;
+    {
+        char *slash = strrchr(executable, '\\');
+        if (!slash) {
+            MessageBoxA(g_hMainWnd, "Unable to resolve the GUI executable directory.",
+                        "Launch Error", MB_OK | MB_ICONERROR);
+            return;
+        }
+        *slash = '\0';
     }
-    *slash = '\0';
     length = _snprintf(command_line, sizeof(command_line),
-                       "\"%s\\watchdog.exe\" --command \"%s\" --args \"%s\" --max-restarts %d --delay %d",
-                       executable, command, args, max_restarts, delay_ms);
+                       "\"%s\" --command \"%s\" --args \"%s\" --max-restarts %d --delay %d --resource-monitor%s",
+                       watchdog_path, command, args, max_restarts, delay_ms,
+                       SendMessageA(g_hCheckRestart, BM_GETCHECK, 0, 0) == BST_CHECKED
+                           ? " --restart-on-clean-exit" : "");
     if (length < 0 || (size_t)length >= sizeof(command_line)) {
         MessageBoxA(g_hMainWnd, "The watchdog launch command is too long.",
                     "Launch Error", MB_OK | MB_ICONERROR);
@@ -139,7 +145,7 @@ static void launch_supervisor(const char *command, const char *args,
     memset(&startup, 0, sizeof(startup));
     startup.cb = sizeof(startup);
     memset(&process, 0, sizeof(process));
-    if (!CreateProcessA(NULL, command_line, NULL, NULL, FALSE,
+    if (!CreateProcessA(watchdog_path, command_line, NULL, NULL, FALSE,
                         CREATE_NO_WINDOW | CREATE_SUSPENDED, NULL, executable,
                         &startup, &process)) {
         MessageBoxA(g_hMainWnd, "Failed to launch watchdog.exe.",
@@ -158,6 +164,16 @@ static void launch_supervisor(const char *command, const char *args,
     }
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
+    memset(&g_latest_status, 0, sizeof(g_latest_status));
+    g_status_connected = 0;
+    g_supervisor_seen = 0;
+    g_stop_requested = 0;
+    g_live_running = 0;
+    g_last_log_sequence = 0;
+    SendMessageA(g_hListLog, LB_RESETCONTENT, 0, 0);
+    g_fast_poll_until = GetTickCount64() + 5000;
+    SetTimer(g_hMainWnd, IDC_TIMER_REFRESH, 50, NULL);
+    InvalidateRect(g_hMainWnd, NULL, FALSE);
 }
 
 static void trigger_start(void) {
@@ -179,19 +195,33 @@ static void trigger_start(void) {
 }
 
 static void trigger_demo_crash(void) {
-    set_input_values("cmd.exe", "/c exit 1", "3", "500");
-    launch_supervisor("cmd.exe", "/c exit 1", 3, 500);
+    char target[MAX_PATH];
+    if (!gui_pipe_resolve_executable("dummy_target.exe", target, sizeof(target))) return;
+    set_input_values(target, "--exit-code 1 --sleep 100", "3", "500");
+    launch_supervisor(target, "--exit-code 1 --sleep 100", 3, 500);
 }
 
 static void trigger_demo_normal(void) {
-    set_input_values("cmd.exe", "/c exit 0", "1", "1000");
-    launch_supervisor("cmd.exe", "/c exit 0", 1, 1000);
+    char target[MAX_PATH];
+    if (!gui_pipe_resolve_executable("dummy_target.exe", target, sizeof(target))) return;
+    SendMessageA(g_hCheckRestart, BM_SETCHECK, BST_UNCHECKED, 0);
+    set_input_values(target, "--exit-code 0 --sleep 100", "1", "1000");
+    launch_supervisor(target, "--exit-code 0 --sleep 100", 1, 1000);
 }
 
 static void trigger_demo_circuit(void) {
-    const char *args = "/c ping 127.0.0.1 -n 2 >nul && exit 42";
-    set_input_values("cmd.exe", args, "5", "200");
-    launch_supervisor("cmd.exe", args, 5, 200);
+    char target[MAX_PATH];
+    if (!gui_pipe_resolve_executable("dummy_target.exe", target, sizeof(target))) return;
+    set_input_values(target, "--exit-code 42 --sleep 100", "10", "200");
+    launch_supervisor(target, "--exit-code 42 --sleep 100", 10, 200);
+}
+
+static void trigger_demo_window(void) {
+    char target[MAX_PATH];
+    if (!gui_pipe_resolve_executable("dummy_target.exe", target, sizeof(target))) return;
+    SendMessageA(g_hCheckRestart, BM_SETCHECK, BST_CHECKED, 0);
+    set_input_values(target, "--gui-window", "100", "1000");
+    launch_supervisor(target, "--gui-window", 100, 1000);
 }
 
 static int send_pipe_command(const char *command) {
@@ -226,11 +256,13 @@ static void show_help(void) {
         "Delay (ms): initial delay before retry; later delays use capped jitter.\n\n"
         "ACTIONS\n"
         "Start Supervisor: launch using the configured inputs.\n"
+        "Always Restart: restart even when the child exits with code 0.\n"
         "Stop Supervisor: request graceful shutdown of the active supervisor.\n"
         "Restart Child: stop and restart the supervised child.\n"
         "[!] Crash Demo: repeatedly exit with an error to show retries.\n"
         "[OK] Clean Exit: exit successfully without restart.\n"
         "[CB] Breaker Demo: repeatedly fail to demonstrate circuit state.\n"
+        "[APP] Window Demo: close the test window; the supervisor restarts it.\n"
         "[?] Help / Guide: display this guide.\n"
         "[X] Clear Logs: truncate the watchdog log and clear the live view.\n\n"
         "TELEMETRY\n"
@@ -245,22 +277,70 @@ static int status_changed(const WatchdogStatus *status) {
     return memcmp(status, &g_latest_status, sizeof(*status)) != 0;
 }
 
-static void update_log_view(const char *log_tail) {
-    char copy[sizeof(g_latest_status.log_tail)];
-    char *line, *context;
+static void append_log_line(const char *line) {
+    char copy[PIPE_LOG_LINE_SIZE];
+    size_t length = strlen(line);
     int count;
-    strncpy(copy, log_tail, sizeof(copy) - 1);
-    copy[sizeof(copy) - 1] = '\0';
-    SendMessageA(g_hListLog, LB_RESETCONTENT, 0, 0);
-    line = strtok_s(copy, "\n", &context);
-    while (line) {
-        size_t length = strlen(line);
-        while (length && line[length - 1] == '\r') line[--length] = '\0';
-        if (length) SendMessageA(g_hListLog, LB_ADDSTRING, 0, (LPARAM)line);
-        line = strtok_s(NULL, "\n", &context);
-    }
+    if (length >= sizeof(copy)) length = sizeof(copy) - 1;
+    memcpy(copy, line, length);
+    copy[length] = '\0';
+    if (*copy) SendMessageA(g_hListLog, LB_ADDSTRING, 0, (LPARAM)copy);
     count = (int)SendMessageA(g_hListLog, LB_GETCOUNT, 0, 0);
     if (count > 0) SendMessageA(g_hListLog, LB_SETTOPINDEX, count - 1, 0);
+}
+
+static void sync_log_history(const WatchdogStatus *status) {
+    unsigned int i;
+    for (i = 0; i < status->log_line_count; i++) {
+        unsigned long long sequence = status->log_sequences[i];
+        if (sequence > g_last_log_sequence) {
+            append_log_line(status->log_lines[i]);
+            g_last_log_sequence = sequence;
+        }
+    }
+}
+
+static void read_log_file(void) {
+    char path[MAX_PATH], line[8192], matching_line[PIPE_LOG_LINE_SIZE];
+    FILE *file;
+    char last_line[PIPE_LOG_LINE_SIZE] = "";
+    long resume_offset = 0;
+    int count, found = 0;
+    if (!gui_pipe_resolve_executable("watchdog.log", path, sizeof(path)) ||
+        !(file = fopen(path, "rb"))) return;
+    count = (int)SendMessageA(g_hListLog, LB_GETCOUNT, 0, 0);
+    if (count > 0) {
+        SendMessageA(g_hListLog, LB_GETTEXT, count - 1, (LPARAM)last_line);
+    } else {
+        found = 1;
+    }
+    while (fgets(line, sizeof(line), file)) {
+        size_t length = strlen(line);
+        while (length && (line[length - 1] == '\n' || line[length - 1] == '\r'))
+            line[--length] = '\0';
+        if (count > 0) {
+            size_t match_length = length < sizeof(matching_line) - 1
+                                ? length : sizeof(matching_line) - 1;
+            memcpy(matching_line, line, match_length);
+            matching_line[match_length] = '\0';
+        }
+        if (count > 0 && strcmp(matching_line, last_line) == 0) {
+            long offset = ftell(file);
+            if (offset >= 0) {
+                resume_offset = offset;
+                found = 1;
+            }
+        }
+    }
+    if (found && fseek(file, resume_offset, SEEK_SET) == 0) {
+        while (fgets(line, sizeof(line), file)) {
+            size_t length = strlen(line);
+            while (length && (line[length - 1] == '\n' || line[length - 1] == '\r'))
+                line[--length] = '\0';
+            append_log_line(line);
+        }
+    }
+    fclose(file);
 }
 
 static int update_telemetry(void) {
@@ -270,25 +350,26 @@ static int update_telemetry(void) {
     if (pipe == INVALID_HANDLE_VALUE) {
         if (g_status_connected) {
             g_status_connected = 0;
-            memset(&g_latest_status, 0, sizeof(g_latest_status));
-            update_log_view("");
+            g_live_running = 0;
+            read_log_file();
             return 1;
         }
         return 0;
     }
     if (gui_pipe_request_status(pipe, &status)) {
         changed = !g_status_connected || status_changed(&status);
-        if (strcmp(status.log_tail, g_latest_status.log_tail) != 0 || !g_status_connected)
-            update_log_view(status.log_tail);
+        sync_log_history(&status);
         g_latest_status = status;
         g_status_connected = 1;
+        g_supervisor_seen = 1;
+        g_stop_requested = 0;
         g_live_running = status.child_running;
         gui_pipe_disconnect(pipe);
         return changed;
     } else if (g_status_connected) {
         g_status_connected = 0;
-        memset(&g_latest_status, 0, sizeof(g_latest_status));
-        update_log_view("");
+        g_live_running = 0;
+        read_log_file();
         gui_pipe_disconnect(pipe);
         return 1;
     }
@@ -357,14 +438,16 @@ static void draw_dashboard(HWND hwnd, HDC dc) {
               card_y + 12, "CPU UTILIZATION");
     draw_text(dc, g_hFontBold, COLOR_MUTED, MARGIN + 3 * (card_width + card_gap) + 12,
               card_y + 12, "WORKING SET RAM");
-    if (!g_status_connected) {
-        draw_badge(dc, MARGIN + 12, card_y + 38, "STANDBY", COLOR_MUTED);
-    } else if (g_live_running) {
+    if (g_status_connected && g_live_running) {
         draw_badge(dc, MARGIN + 12, card_y + 38, "RUNNING", COLOR_GREEN);
-    } else if (g_latest_status.last_exit_code) {
-        draw_badge(dc, MARGIN + 12, card_y + 38, "CRASHED", COLOR_RED);
+    } else if (g_status_connected) {
+        draw_badge(dc, MARGIN + 12, card_y + 38, "RESTARTING", COLOR_AMBER);
+    } else if (g_supervisor_seen) {
+        draw_badge(dc, MARGIN + 12, card_y + 38,
+                   g_stop_requested ? "STOPPED" : "FINISHED",
+                   g_stop_requested ? COLOR_MUTED : COLOR_CYAN);
     } else {
-        draw_badge(dc, MARGIN + 12, card_y + 38, "STOPPED", COLOR_CYAN);
+        draw_badge(dc, MARGIN + 12, card_y + 38, "STANDBY", COLOR_MUTED);
     }
     {
         COLORREF breaker_color = COLOR_GREEN;
@@ -383,6 +466,10 @@ static void draw_dashboard(HWND hwnd, HDC dc) {
     draw_text(dc, g_hFontNormal, COLOR_TEXT, MARGIN + card_width + card_gap + 12, card_y + 42, text);
     _snprintf(text, sizeof(text), "Restarts: %d", g_latest_status.restart_count);
     draw_text(dc, g_hFontNormal, COLOR_MUTED, MARGIN + card_width + card_gap + 12, card_y + 72, text);
+    _snprintf(text, sizeof(text), "Last exit: %lu",
+              (unsigned long)g_latest_status.last_exit_code);
+    draw_text(dc, g_hFontNormal, COLOR_MUTED, MARGIN + card_width + card_gap + 12,
+              card_y + 92, text);
     _snprintf(text, sizeof(text), "CPU %.1f%%  EWMA %.1f%%",
               g_latest_status.cpu_percent, g_latest_status.cpu_ewma);
     draw_text(dc, g_hFontNormal, COLOR_CYAN, MARGIN + 2 * (card_width + card_gap) + 12,
@@ -477,6 +564,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM l
             g_hEditDelay = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "500",
                 WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 0, 0, 1, 1,
                 hwnd, (HMENU)IDC_EDIT_DELAY, g_hInstance, NULL);
+            g_hCheckRestart = CreateWindowA("BUTTON", "Always Restart (even Exit 0)",
+                WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 0, 0, 1, 1,
+                hwnd, (HMENU)IDC_CHECK_RESTART, g_hInstance, NULL);
             g_hBtnStart = CreateWindowA("BUTTON", "Start Supervisor",
                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 0, 0, 1, 1,
                 hwnd, (HMENU)IDC_BTN_START, g_hInstance, NULL);
@@ -501,6 +591,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM l
             g_hBtnClear = CreateWindowA("BUTTON", "[X] Clear Logs",
                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 0, 0, 1, 1,
                 hwnd, (HMENU)IDC_BTN_CLEAR_LOGS, g_hInstance, NULL);
+            g_hBtnDemoWindow = CreateWindowA("BUTTON", "[APP] Window Demo",
+                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 0, 0, 1, 1,
+                hwnd, (HMENU)IDC_BTN_DEMO_WINDOW, g_hInstance, NULL);
             g_hListLog = CreateWindowExA(WS_EX_CLIENTEDGE, "LISTBOX", "",
                 WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOTIFY |
                 LBS_OWNERDRAWFIXED | LBS_HASSTRINGS, 0, 0, 1, 1,
@@ -510,12 +603,14 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM l
                 !g_hBrushTerm || !g_hEditCmd || !g_hBtnBrowse || !g_hEditArgs ||
                 !g_hEditRestarts || !g_hEditDelay || !g_hBtnStart || !g_hBtnStop ||
                 !g_hBtnRestart || !g_hBtnDemoCrash || !g_hBtnDemoNormal ||
-                !g_hBtnDemoCircuit || !g_hBtnHelp || !g_hBtnClear || !g_hListLog ||
+                !g_hBtnDemoCircuit || !g_hBtnHelp || !g_hBtnClear ||
+                !g_hBtnDemoWindow || !g_hCheckRestart || !g_hListLog ||
                 !create_job()) return -1;
             set_control_font(g_hEditCmd, g_hFontNormal);
             set_control_font(g_hEditArgs, g_hFontNormal);
             set_control_font(g_hEditRestarts, g_hFontNormal);
             set_control_font(g_hEditDelay, g_hFontNormal);
+            set_control_font(g_hCheckRestart, g_hFontNormal);
             set_control_font(g_hListLog, g_hFontCode);
             set_control_font(g_hBtnBrowse, g_hFontButton);
             set_control_font(g_hBtnStart, g_hFontButton);
@@ -526,6 +621,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM l
             set_control_font(g_hBtnDemoCircuit, g_hFontButton);
             set_control_font(g_hBtnHelp, g_hFontButton);
             set_control_font(g_hBtnClear, g_hFontButton);
+            set_control_font(g_hBtnDemoWindow, g_hFontButton);
             layout_controls(hwnd);
             if (!SetTimer(hwnd, IDC_TIMER_REFRESH, 500, NULL)) return -1;
             return 0;
@@ -578,20 +674,35 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM l
         case WM_TIMER:
             if (wParam == IDC_TIMER_REFRESH) {
                 if (update_telemetry()) InvalidateRect(hwnd, NULL, FALSE);
+                if (g_fast_poll_until && GetTickCount64() >= g_fast_poll_until) {
+                    g_fast_poll_until = 0;
+                    SetTimer(hwnd, IDC_TIMER_REFRESH, 500, NULL);
+                }
             }
             return 0;
         case WM_COMMAND:
             switch (LOWORD(wParam)) {
                 case IDC_BTN_START: trigger_start(); break;
-                case IDC_BTN_STOP: send_pipe_command("STOP"); break;
+                case IDC_BTN_STOP:
+                    if (send_pipe_command("STOP")) {
+                        g_stop_requested = 1;
+                        g_live_running = 0;
+                        g_latest_status.child_running = 0;
+                        InvalidateRect(hwnd, NULL, FALSE);
+                    }
+                    break;
                 case IDC_BTN_RESTART: send_pipe_command("RESTART"); break;
                 case IDC_BTN_DEMO_CRASH: trigger_demo_crash(); break;
                 case IDC_BTN_DEMO_NORMAL: trigger_demo_normal(); break;
                 case IDC_BTN_DEMO_CIRCUIT: trigger_demo_circuit(); break;
+                case IDC_BTN_DEMO_WINDOW: trigger_demo_window(); break;
                 case IDC_BTN_BROWSE: browse_executable(); break;
                 case IDC_BTN_HELP: show_help(); break;
                 case IDC_BTN_CLEAR_LOGS:
-                    if (send_pipe_command("CLEAR_LOGS")) update_log_view("");
+                    if (send_pipe_command("CLEAR_LOGS")) {
+                        g_last_log_sequence = 0;
+                        SendMessageA(g_hListLog, LB_RESETCONTENT, 0, 0);
+                    }
                     else MessageBoxA(hwnd, "Unable to contact the watchdog pipe.",
                                      "Clear Logs", MB_OK | MB_ICONWARNING);
                     break;
@@ -608,6 +719,12 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM l
             SetTextColor(dc, RGB(226, 232, 240));
             SetBkColor(dc, COLOR_TERM);
             return (LRESULT)g_hBrushTerm;
+        }
+        case WM_CTLCOLORBTN: {
+            HDC dc = (HDC)wParam;
+            SetTextColor(dc, COLOR_TEXT);
+            SetBkColor(dc, COLOR_CARD);
+            return (LRESULT)g_hBrushCard;
         }
         case WM_PAINT: {
             PAINTSTRUCT paint;

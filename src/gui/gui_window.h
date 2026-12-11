@@ -14,6 +14,8 @@
 #define IDC_BTN_BROWSE        1007
 #define IDC_BTN_HELP          1008
 #define IDC_BTN_CLEAR_LOGS    1009
+#define IDC_BTN_DEMO_WINDOW   1014
+#define IDC_CHECK_RESTART     1015
 
 #define IDC_EDIT_CMD          1010
 #define IDC_EDIT_ARGS         1011

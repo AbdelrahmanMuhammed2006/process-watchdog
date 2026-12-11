@@ -136,6 +136,11 @@ static void handle_pipe_command(Watchdog *wd) {
     DisconnectNamedPipe(wd->hPipe);
 }
 
+static void flush_final_status(Watchdog *wd) {
+    int i;
+    for (i = 0; i < 5; i++) handle_pipe_command(wd);
+}
+
 static void wait_before_restart(Watchdog *wd, int delay_ms) {
     int waited = 0;
     while (wd->running && waited < delay_ms) {
@@ -231,6 +236,7 @@ int watchdog_run(Watchdog *wd) {
             if (wd->restart_count >= wd->config.max_restarts) {
                 logger_log(LOG_ERROR, "Maximum restart attempts (%d) exceeded",
                            wd->config.max_restarts);
+                flush_final_status(wd);
                 return -1;
             }
             wait_before_restart(wd, backoff_next_delay(&wd->backoff));
@@ -250,6 +256,7 @@ int watchdog_run(Watchdog *wd) {
                 update_status(wd, wd->status.last_exit_code);
                 if (wd->restart_count >= wd->config.max_restarts) {
                     wd->running = 0;
+                    flush_final_status(wd);
                     return -1;
                 }
                 wait_before_restart(wd, backoff_next_delay(&wd->backoff));
@@ -260,9 +267,10 @@ int watchdog_run(Watchdog *wd) {
                 logger_log(LOG_INFO, "Child process (PID %lu) exited with code %lu",
                            (unsigned long)wd->child.pid, (unsigned long)exit_code);
                 update_status(wd, exit_code);
-                if (exit_code == 0 && !wd->config.restart_on_normal_exit) {
+                if (exit_code == 0 && !wd->config.restart_on_clean_exit) {
                     logger_log(LOG_INFO, "Child exited normally, not restarting");
                     wd->running = 0;
+                    flush_final_status(wd);
                     return 0;
                 }
                 if (exit_code != 0) {
@@ -272,15 +280,21 @@ int watchdog_run(Watchdog *wd) {
                                    wd->config.max_crashes_in_window,
                                    wd->config.crash_window_seconds);
                         wd->running = 0;
+                        flush_final_status(wd);
                         return -1;
                     }
                 }
                 backoff_breaker_failure(&wd->backoff, GetTickCount64());
                 wd->restart_count++;
+                wd->status.restart_count = wd->restart_count;
+                if (exit_code == 0)
+                    logger_log(LOG_INFO, "Restarting child after clean exit (restart %d)",
+                               wd->restart_count);
                 if (wd->restart_count >= wd->config.max_restarts) {
                     logger_log(LOG_ERROR, "Maximum restart attempts (%d) exceeded",
                                wd->config.max_restarts);
                     wd->running = 0;
+                    flush_final_status(wd);
                     return -1;
                 }
                 wait_before_restart(wd, backoff_next_delay(&wd->backoff));

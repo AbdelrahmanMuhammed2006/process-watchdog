@@ -16,8 +16,8 @@ int test_integration(void) {
     HANDLE pipe = INVALID_HANDLE_VALUE;
     int observed = 0, i;
     memset(&status, 0, sizeof(status));
-    if (!GetFullPathNameA("build\\watchdog.exe", MAX_PATH, watchdog_path, NULL) ||
-        !GetFullPathNameA("build\\dummy_target.exe", MAX_PATH, target_path, NULL))
+    if (!gui_pipe_resolve_executable("watchdog.exe", watchdog_path, sizeof(watchdog_path)) ||
+        !gui_pipe_resolve_executable("dummy_target.exe", target_path, sizeof(target_path)))
         return 1;
     if (strlen(watchdog_path) >= sizeof(build_directory)) return 1;
     strcpy(build_directory, watchdog_path);
@@ -38,6 +38,10 @@ int test_integration(void) {
         if (pipe != INVALID_HANDLE_VALUE) {
             observed = gui_pipe_request_status(pipe, &status) &&
                        status.child_command[0] != '\0' &&
+                       status.log_line_count > 0 &&
+                       status.log_sequence >= status.log_line_count &&
+                       status.log_sequences[status.log_line_count - 1] ==
+                           status.log_sequence &&
                        status.breaker_state == CIRCUIT_OPEN;
             gui_pipe_disconnect(pipe);
             pipe = INVALID_HANDLE_VALUE;
@@ -95,5 +99,75 @@ int test_integration(void) {
     }
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
-    return observed && exit_code != 0 ? 0 : 1;
+    if (!observed || exit_code == 0) return 1;
+
+    Sleep(100);
+    _snprintf(command_line, sizeof(command_line),
+              "\"%s\" --command \"%s\" --args \"--exit-code 0 --sleep 50\" --max-restarts 3 --delay 25 --restart-on-clean-exit",
+              watchdog_path, target_path);
+    command_line[sizeof(command_line) - 1] = '\0';
+    memset(&process, 0, sizeof(process));
+    if (!CreateProcessA(watchdog_path, command_line, NULL, NULL, FALSE,
+                        CREATE_NO_WINDOW, NULL, build_directory, &startup, &process))
+        return 1;
+    observed = 0;
+    for (i = 0; i < 100 && !observed; i++) {
+        pipe = gui_pipe_connect();
+        if (pipe != INVALID_HANDLE_VALUE) {
+            observed = gui_pipe_request_status(pipe, &status) &&
+                       status.restart_count >= 1 && status.last_exit_code == 0;
+            gui_pipe_disconnect(pipe);
+        }
+        if (!observed) Sleep(50);
+    }
+    if (WaitForSingleObject(process.hProcess, 20000) != WAIT_OBJECT_0) {
+        TerminateProcess(process.hProcess, 1);
+        WaitForSingleObject(process.hProcess, 1000);
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        return 1;
+    }
+    if (!GetExitCodeProcess(process.hProcess, &exit_code)) {
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        return 1;
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    if (!observed || exit_code == 0) return 1;
+
+    Sleep(100);
+    _snprintf(command_line, sizeof(command_line),
+              "\"%s\" --command \"%s\" --args \"--exit-code 0 --sleep 50\" --max-restarts 2 --delay 25",
+              watchdog_path, target_path);
+    command_line[sizeof(command_line) - 1] = '\0';
+    memset(&process, 0, sizeof(process));
+    if (!CreateProcessA(watchdog_path, command_line, NULL, NULL, FALSE,
+                        CREATE_NO_WINDOW, NULL, build_directory, &startup, &process))
+        return 1;
+    observed = 0;
+    for (i = 0; i < 100 && !observed; i++) {
+        pipe = gui_pipe_connect();
+        if (pipe != INVALID_HANDLE_VALUE) {
+            observed = gui_pipe_request_status(pipe, &status) &&
+                       status.last_exit_code == 0 && !status.child_running;
+            gui_pipe_disconnect(pipe);
+        }
+        if (!observed) Sleep(50);
+    }
+    if (WaitForSingleObject(process.hProcess, 5000) != WAIT_OBJECT_0) {
+        TerminateProcess(process.hProcess, 1);
+        WaitForSingleObject(process.hProcess, 1000);
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        return 1;
+    }
+    if (!GetExitCodeProcess(process.hProcess, &exit_code)) {
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        return 1;
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return observed && exit_code == 0 ? 0 : 1;
 }

@@ -92,7 +92,8 @@ int config_load(const char *filepath, WatchdogConfig *cfg) {
             SET_INT("max_memory_mb", max_memory_mb, 1, 1048576)
             SET_INT("crash_window_seconds", crash_window_seconds, 1, 86400)
             SET_INT("max_crashes_in_window", max_crashes_in_window, 1, 100)
-            SET_INT("restart_on_normal_exit", restart_on_normal_exit, 0, 1)
+            SET_INT("restart_on_clean_exit", restart_on_clean_exit, 0, 1)
+            SET_INT("restart_on_normal_exit", restart_on_clean_exit, 0, 1)
             { }
 #undef SET_INT
         }

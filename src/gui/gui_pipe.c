@@ -1,7 +1,28 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <string.h>
+#include <stdio.h>
 #include "gui_pipe.h"
+
+int gui_pipe_resolve_executable(const char *name, char *path, size_t capacity) {
+    char module[MAX_PATH];
+    char *separator;
+    DWORD length;
+    int written;
+    if (!name || !*name || !path || capacity == 0) return 0;
+    length = GetModuleFileNameA(NULL, module, sizeof(module));
+    if (!length || length >= sizeof(module)) return 0;
+    module[length] = '\0';
+    separator = strrchr(module, '\\');
+    if (!separator) return 0;
+    *separator = '\0';
+    written = _snprintf(path, capacity, "%s\\%s", module, name);
+    if (written < 0 || (size_t)written >= capacity) {
+        path[capacity - 1] = '\0';
+        return 0;
+    }
+    return 1;
+}
 
 HANDLE gui_pipe_connect(void) {
     HANDLE pipe = CreateFileA(PIPE_NAME, GENERIC_READ | GENERIC_WRITE, 0,
@@ -30,6 +51,13 @@ int gui_pipe_request_status(HANDLE pipe, WatchdogStatus *status) {
     status->child_command[sizeof(status->child_command) - 1] = '\0';
     status->last_restart_time[sizeof(status->last_restart_time) - 1] = '\0';
     status->log_tail[sizeof(status->log_tail) - 1] = '\0';
+    if (status->log_line_count > PIPE_LOG_LINES)
+        status->log_line_count = PIPE_LOG_LINES;
+    {
+        unsigned int i;
+        for (i = 0; i < status->log_line_count; i++)
+            status->log_lines[i][PIPE_LOG_LINE_SIZE - 1] = '\0';
+    }
     return 1;
 }
 

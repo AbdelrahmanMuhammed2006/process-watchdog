@@ -32,7 +32,7 @@
 | `tests/test_config.c` | Exercises whitespace/comments, malformed lines/values, defaults, bounds, and missing-file behavior. |
 | `tests/test_resource_monitor.c` | Exercises EWMA, CPU Z-score, static thresholds, and monotonic memory slope using synthetic samples. |
 | `tests/test_integration.c` | Starts the watchdog with the dummy executable, queries the named-pipe status, and verifies restart completion. |
-| `tests/dummy_target.c` | Deterministic child process with configurable exit code and sleep duration. |
+| `tests/dummy_target.c` | Deterministic exit/sleep child, visible test window, and gradual memory leak target. |
 
 ## Algorithms and invariants
 
@@ -102,13 +102,14 @@ Use `build.bat all` or `make all`; `build.bat core`, `gui`, `tests`, and `clean`
 - **[CB] Breaker Demo:** launches a repeatedly failing command with short retry delays.
 - **[?] Help:** displays built-in usage and telemetry descriptions.
 - **[X] Clear Logs:** truncates the supervisor's active log file through the named-pipe control protocol and clears the GUI log list.
+- **Always Restart (even Exit 0):** opts into restarting a child that exits successfully; **[APP] Window Demo** demonstrates this by relaunching the window after it is closed.
 - Closing the dashboard closes its Job Object. Windows then terminates all assigned supervisors and their descendants, avoiding orphaned processes.
 
 ### Telemetry and walkthrough
 
 The supervisor card reports STANDBY/RUNNING/STOPPED/CRASHED. The breaker badge is green for CLOSED, amber for HALF_OPEN (one probe after cooldown), and red for OPEN (retries paused). CPU reports the current percentage, EWMA `0.3 × current + 0.7 × prior`, and rolling Z-score; Z > 2.5 is a red spike alert. RAM reports working-set MB and the rolling memory slope. Static CPU/RAM threshold violations, CPU spikes, and sustained RAM growth appear in the red anomaly line. The log list updates only when its IPC tail changes and scrolls to the newest entry.
 
-To demonstrate: use **[OK] Clean Exit** and observe STOPPED with a zero exit; run **[!] Crash Demo** and observe restart increments; try **[CB] Breaker Demo** to trigger recovery-state changes; use **Browse...** and **Start** to monitor a real long-running executable; check CPU/RAM metrics, use **[X] Clear Logs**, then **Stop**. Closing the GUI demonstrates kill-on-job-close cleanup.
+To demonstrate: use **[OK] Clean Exit** and observe FINISHED with a zero exit; run **[!] Crash Demo** and observe restart increments; try **[CB] Breaker Demo** to trigger recovery-state changes; use **[APP] Window Demo**, close its window, and observe the clean-exit restart; use **Browse...** and **Start** to monitor a real long-running executable; check CPU/RAM metrics, use **[X] Clear Logs**, then **Stop**. Closing the GUI demonstrates kill-on-job-close cleanup. The GUI resolves its companion executables beside itself, replays the supervisor's recent log ring on connect, and keeps the last snapshot/history through disconnects.
 
 ## 15 viva questions and answers
 

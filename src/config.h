@@ -16,7 +16,7 @@ typedef struct {
     int max_memory_mb;
     int crash_window_seconds;
     int max_crashes_in_window;
-    int restart_on_normal_exit;
+    int restart_on_clean_exit;
 } WatchdogConfig;
 
 int config_load(const char *filepath, WatchdogConfig *cfg);

@@ -16,7 +16,7 @@ int test_config(void) {
     fputs("# defaults and parsing\n command =  C:\\Program Files\\worker.exe  \n"
           "args = --mode safe  \nmax_restarts = 7\nrestart_delay_ms = 900\n"
           "max_restart_delay_ms = 100\nmax_cpu_percent = 101\n"
-          "health_check_enabled = malformed\nnot_a_setting\n", file);
+          "health_check_enabled = malformed\nrestart_on_clean_exit = 1\nnot_a_setting\n", file);
     TEST_ASSERT(fclose(file) == 0);
     TEST_ASSERT(config_load(filepath, &config) == 0);
     TEST_ASSERT(strcmp(config.command, "C:\\Program Files\\worker.exe") == 0);
@@ -26,11 +26,13 @@ int test_config(void) {
     TEST_ASSERT(config.max_restart_delay_ms == 900);
     TEST_ASSERT(config.max_cpu_percent == 100);
     TEST_ASSERT(config.health_check_enabled == 0);
+    TEST_ASSERT(config.restart_on_clean_exit == 1);
     TEST_ASSERT(remove(filepath) == 0);
     TEST_ASSERT(GetTempFileNameA(directory, "wdg", 0, missing) != 0);
     TEST_ASSERT(DeleteFileA(missing));
     TEST_ASSERT(config_load(missing, &config) == -1);
     TEST_ASSERT(config.max_restarts == 10 && config.restart_delay_ms == 1000);
+    TEST_ASSERT(config.restart_on_clean_exit == 0);
     TEST_ASSERT(strcmp(config.log_file, "watchdog.log") == 0);
     return 0;
 }
